@@ -2,6 +2,7 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 import WhoopStore
+import UniformTypeIdentifiers
 
 // The Lift Log: build a program once, then run it in the gym by tapping through it.
 //
@@ -34,6 +35,16 @@ struct LiftLogView: View {
     @State private var weekCounts: [LiftMuscle: Double] = [:]
     /// The session whose detail sheet is open.
     @State private var viewing: SessionDetailTarget?
+    /// Every exercise ever logged, most recently trained first (fork extra).
+    @State private var exercises: [LiftExerciseOverview] = []
+    @State private var showAllExercises = false
+    /// The exercise whose history sheet is open.
+    @State private var viewingExercise: ExerciseHistoryTarget?
+    /// What the last lift import did, shown in an alert.
+    @State private var importSummary: String?
+    #if os(macOS)
+    @State private var pickingLiftFile = false
+    #endif
 
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
     private var unitSystem: UnitSystem { UnitSystem(rawValue: unitSystemRaw) ?? .metric }
@@ -48,6 +59,7 @@ struct LiftLogView: View {
                 headerCard
                 programsSection
                 weekSection
+                exercisesSection
                 historySection
             }
         }
@@ -65,6 +77,18 @@ struct LiftLogView: View {
         .sheet(item: $viewing) { target in
             LiftSessionDetailSheet(session: target.session) { await load() }
         }
+        .sheet(item: $viewingExercise) { target in
+            LiftExerciseHistorySheet(exercise: target.id)
+        }
+        .alert(importSummary ?? "", isPresented: Binding(get: { importSummary != nil },
+                                                         set: { if !$0 { importSummary = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+        #if os(macOS)
+        .fileImporter(isPresented: $pickingLiftFile, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            if case .success(let url) = result { Task { await importLifts(from: url) } }
+        }
+        #endif
     }
 
     // MARK: - Header
@@ -311,6 +335,122 @@ struct LiftLogView: View {
         }
     }
 
+    // MARK: - Exercises (fork extra)
+
+    private var exercisesSection: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            SectionHeader("Exercises", overline: "Progress")
+            if exercises.isEmpty {
+                NoopCard {
+                    Text("Each exercise you log gets its own history here: every set, last time and last week.")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                let shown = showAllExercises ? exercises : Array(exercises.prefix(6))
+                ForEach(shown) { exercise in
+                    Button {
+                        viewingExercise = ExerciseHistoryTarget(id: exercise.name)
+                    } label: {
+                        exerciseRow(exercise)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if exercises.count > 6 && !showAllExercises {
+                    Button {
+                        showAllExercises = true
+                    } label: {
+                        Text("Show all exercises (\(exercises.count))")
+                    }
+                    .buttonStyle(NoopButtonStyle(.tertiary))
+                }
+            }
+            // A set-per-row CSV (wger's "Export lifts for NOOP", or a Hevy export) into the Lift Log.
+            Button {
+                pickLiftFile()
+            } label: {
+                Label("Import lifts (CSV)", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(NoopButtonStyle(.secondary))
+        }
+    }
+
+    private func exerciseRow(_ exercise: LiftExerciseOverview) -> some View {
+        NoopCard {
+            HStack(spacing: NoopMetrics.gap) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: exercise.name)
+                        .font(StrandFont.headline)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                    Text(String(localized: "Last: \(Date(timeIntervalSince1970: TimeInterval(exercise.lastTs)).formatted(date: .abbreviated, time: .omitted)) · \(exercise.sessionCount) sessions"))
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func pickLiftFile() {
+        #if os(iOS)
+        Task {
+            guard let url = await DocumentPicker.importFile([.commaSeparatedText, .plainText]) else { return }
+            await importLifts(from: url)
+        }
+        #else
+        pickingLiftFile = true
+        #endif
+    }
+
+    /// Reads the file into the Lift Log. Ids come from each session's start and title, so importing the
+    /// same file again overwrites instead of duplicating. New exercise names are remembered; names the
+    /// user already classified keep their muscles.
+    private func importLifts(from url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+              let store = await repo.storeHandle() else {
+            importSummary = String(localized: "The file could not be read.")
+            return
+        }
+        let result = LiftLogImport.parse(csv: text)
+        guard !result.sessions.isEmpty else {
+            importSummary = String(localized: "Nothing to import in this file.")
+            return
+        }
+        var setCount = 0
+        for session in result.sessions {
+            let (sessionRow, setRows) = LiftLogImport.rows(for: session, deviceId: repo.deviceId,
+                                                           sport: LiftSessionView.sport)
+            _ = try? await store.upsertLiftSessions([sessionRow])
+            _ = try? await store.upsertLiftSets(setRows)
+            setCount += setRows.count
+        }
+        let known = Set(((try? await store.liftExercises(deviceId: repo.deviceId)) ?? []).map(\.name))
+        let now = Int(Date().timeIntervalSince1970)
+        var newNames: [String: Int] = [:]
+        for session in result.sessions {
+            let ts = Int(session.start.timeIntervalSince1970)
+            for set in session.sets where !known.contains(set.exercise) {
+                newNames[set.exercise] = max(newNames[set.exercise] ?? 0, ts)
+            }
+        }
+        if !newNames.isEmpty {
+            _ = try? await store.upsertLiftExercises(newNames.map {
+                LiftExerciseRow(id: UUID().uuidString, deviceId: repo.deviceId, name: $0.key,
+                                primaryMuscle: nil, createdAt: now, lastUsedTs: $0.value)
+            })
+        }
+        importSummary = String(localized: "Imported \(result.sessions.count) sessions with \(setCount) sets.")
+        await load()
+    }
+
     // MARK: - History
 
     private var historySection: some View {
@@ -371,8 +511,22 @@ struct LiftLogView: View {
         weekCounts = (try? await store.liftSetCounts(deviceId: repo.deviceId,
                                                       fromTs: now - 7 * 86_400,
                                                       toTs: now).fractional) ?? [:]
+        // Every finished session, imported history included, for the exercise list.
+        let allSessions = ((try? await store.liftSessions(deviceId: repo.deviceId, fromTs: 0,
+                                                          toTs: now + 86_400)) ?? [])
+            .filter { $0.endTs != nil }
+        var setsBySession: [String: [LiftSetRow]] = [:]
+        for session in allSessions {
+            setsBySession[session.id] = (try? await store.liftSets(sessionId: session.id)) ?? []
+        }
+        exercises = LiftExerciseHistory.overview(sessions: allSessions, setsBySession: setsBySession)
         loaded = true
     }
+}
+
+/// The exercise whose history sheet is open; its id is the exercise name.
+private struct ExerciseHistoryTarget: Identifiable {
+    let id: String
 }
 
 /// The session whose detail is being read back. A wrapper rather than a retroactive `Identifiable`
