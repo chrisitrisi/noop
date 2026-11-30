@@ -80,6 +80,8 @@ enum NOOPShortcutError: Error, CustomLocalizedStringResourceConvertible {
     case invalidAmount
     case spo2Disabled
     case noSpo2Reading
+    case noBackupFolder
+    case backupFailed
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notConnected:  return "Connect your WHOOP strap in NOOP, then try again."
@@ -87,6 +89,8 @@ enum NOOPShortcutError: Error, CustomLocalizedStringResourceConvertible {
         case .invalidAmount: return "Enter an amount above 0 ml."
         case .spo2Disabled:  return "Turn on Settings > Experimental · Blood Oxygen in NOOP first."
         case .noSpo2Reading: return "No blood oxygen estimate yet. Wear your strap overnight and sync it."
+        case .noBackupFolder: return "Choose a folder in NOOP under Settings > Backup & Sync first."
+        case .backupFailed:  return "The backup could not be written. Open NOOP and try Back up now."
         }
     }
 }
@@ -310,6 +314,31 @@ struct CheckHydrationIntent: AppIntent {
         // Leave the acked buzz write a moment before iOS may suspend the background-launched process.
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         return .result(value: true, dialog: "Drink some water. So far today: \(progress)")
+    }
+}
+
+/// Write a `.noopbak` snapshot into the Backup & Sync folder WITHOUT opening NOOP (fork extra). Meant for a
+/// "When SideStore is opened" automation, so a fresh backup exists before every update. Same file, folder
+/// and keep-N prune as the daily auto-backup (`FolderBackup.backupNow`), so the restore list shows it like
+/// any other snapshot. Skips when the last backup is under half an hour old (`shortcutBackupDue`).
+struct BackupNowIntent: AppIntent {
+    static var title: LocalizedStringResource = "Back Up NOOP"
+    static var description = IntentDescription("Save a NOOP backup to your Backup & Sync folder.")
+    static var openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        guard FolderBackup.hasFolder else { throw NOOPShortcutError.noBackupFolder }
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000.0)
+        guard BackupSync.shortcutBackupDue(lastBackupMs: FolderBackup.lastBackupMs, nowMs: nowMs) else {
+            return .result(value: false, dialog: "A recent backup already exists.")
+        }
+        guard let model = await AppModel.waitForModel(seconds: 8) else { throw NOOPShortcutError.notReady }
+        let repo = model.repo
+        guard await FolderBackup.backupNow(checkpoint: { await repo.checkpointForBackup() }) else {
+            throw NOOPShortcutError.backupFailed
+        }
+        return .result(value: true, dialog: "NOOP backup saved.")
     }
 }
 

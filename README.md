@@ -65,6 +65,7 @@ Laufen im Hintergrund, also auch aus Automationen, mit dem Action-Button, per Si
 | **Log Water** | Fügt ein Getränk zur heutigen Trinkmenge hinzu (Standard 250 ml). |
 | **Log a sleep mark** | Erfasst „Einschlafen“ oder „Aufwachen“. |
 | **Get Blood Oxygen** | Gibt den SpO₂-Schätzwert der letzten Nacht als Zahl an den Kurzbefehl zurück. |
+| **Back Up NOOP** | Schreibt ein Backup in den Ordner von „Sicherung & Sync“. Gedacht für die Automation „Wenn SideStore geöffnet wird“, damit vor jedem Update ein frisches Backup da ist. Liegt das letzte Backup weniger als 30 Minuten zurück, wird keins geschrieben. |
 
 ### Getränke, Trage-Serie, Training
 - **Tab „Drinks“** unten in der Leiste (solange der Coach aus ist): Wasser-Balken mit Spritzer, +0,25 L / +0,5 L, Koffein mit Rest zur Schlafenszeit, eine scrollbare Leiste mit Espresso, Kaffee, Tee, Mate, Cola, Energydrink und mehr, darunter die volle Koffein-Karte. Dieselbe Karte gibt es auch für Heute („Getränke & Koffein“).
