@@ -207,6 +207,11 @@ struct LiftSessionView: View {
 
                 columnHeadings
 
+                // Fork extra: the optional warm-up set, above the working sets.
+                if engine.showsWarmup(exercise: index) {
+                    warmupRow(engine, index: index)
+                }
+
                 ForEach(engine.slots(forExercise: index), id: \.self) { slot in
                     setRow(engine, slot: slot)
                     // The rest belongs BETWEEN two sets, because that is where it happens.
@@ -311,7 +316,8 @@ struct LiftSessionView: View {
             // per-muscle counts, so being unable to mark one silently inflates the single figure the
             // whole feature rests on — it has to be reachable in one tap, without leaving the row.
             Button {
-                toggleWarmup(slot)
+                // The warm-up slot is always a warm-up; only working sets toggle.
+                if slot.setIndex > 0 { toggleWarmup(slot) }
             } label: {
                 Text(isWarmup(slot) ? String(localized: "W") : "\(slot.setIndex)")
                     .font(StrandFont.captionNumber)
@@ -358,6 +364,41 @@ struct LiftSessionView: View {
         .padding(.horizontal, 8)
         .background(rowBackground(isWorking: isWorking, done: recorded != nil),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// Fork extra: the optional warm-up set — a caption saying what it is, with a skip button while it
+    /// is still pending, over an ordinary set row (slot 0) whose grey numbers are the suggestion.
+    @ViewBuilder
+    private func warmupRow(_ engine: LiftSessionEngine, index: Int) -> some View {
+        let slot = LiftSessionEngine.warmupSlot(index)
+        let pending = !engine.isCompleted(slot) && engine.currentSlot != slot
+        let alreadyWarm = pending && engine.muscleAlreadyWarm(exercise: index)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(alreadyWarm ? String(localized: "Warm-up · optional, muscle already warm")
+                                 : String(localized: "Warm-up · light, just to get going"))
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.metricAmber)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if pending {
+                    Button {
+                        session.skipWarmup(exercise: index)
+                    } label: {
+                        Text("Skip")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Skip the warm-up for \(engine.plan[index].exercise)"))
+                }
+            }
+            .padding(.horizontal, 8)
+            setRow(engine, slot: slot)
+                .opacity(alreadyWarm ? 0.55 : 1)
+            if isRestingAfter(engine, slot: slot) { restBand(engine) }
+        }
     }
 
     /// Warm-up state lives in the controller, so a mark survives the sheet being minimised and

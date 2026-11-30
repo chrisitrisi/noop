@@ -22,6 +22,9 @@ struct RootTabView: View {
     /// attached and would otherwise keep posting AI notifications for a feature the wearer switched off.
     @AppStorage("noop.coachEnabled") private var coachEnabled = true
     @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
+    /// Fork extra: the Lift Log as its own tab (tag 6), in the fourth slot. Coach and Drinks, which
+    /// otherwise take that slot, move into the More list while it is on.
+    @AppStorage(LiftForkPrefs.tabKey) private var liftTabEnabled = true
 
     /// The live gym session, owned at the app root — see `LiftSessionController`.
     @EnvironmentObject private var liftSession: LiftSessionController
@@ -51,19 +54,22 @@ struct RootTabView: View {
     /// root view alive, so an at-root re-tap keeps scroll position and never re-runs `.task`
     /// (#198; the #197 resetID/`.id()` rebuild reset both). Requires the tab roots' first-hop
     /// links to push `TabRoute`/`MoreDestination` VALUES — closure-destination links bypass the path.
-    @State private var tabPaths: [NavigationPath] = Array(repeating: NavigationPath(), count: 6)
+    @State private var tabPaths: [NavigationPath] = Array(repeating: NavigationPath(), count: 7)
     /// One scroll-to-top token per tab. Bumped when the user re-taps the active tab while it's ALREADY
     /// at its root — the other half of the iOS convention #197/#198 left unserved (an at-root re-tap was
     /// a no-op). Threaded into each tab's root via `\.scrollToTopSignal`; ScreenScaffold / LiquidTodayView
     /// scroll to their top anchor when their tab's token changes.
-    @State private var scrollTop: [Int] = Array(repeating: 0, count: 6)
+    @State private var scrollTop: [Int] = Array(repeating: 0, count: 7)
 
     /// Fork extra: the Drinks tab (tag 5) fills Coach's slot while Coach is off.
-    private var showsDrinksTab: Bool { !coachEnabled }
+    private var showsDrinksTab: Bool { !coachEnabled && !liftTabEnabled }
+    /// Coach is a tab only while the Lift Log tab does not take its slot.
+    private var showsCoachTab: Bool { coachEnabled && !liftTabEnabled }
 
     /// The tags on the bar, left to right. Swipes step through this rather than tag ± 1.
     private var visibleTabTags: [Int] {
-        [0, 1, 2] + (coachEnabled ? [3] : []) + (showsDrinksTab ? [5] : []) + [4]
+        [0, 1, 2] + (liftTabEnabled ? [6] : []) + (showsCoachTab ? [3] : [])
+            + (showsDrinksTab ? [5] : []) + [4]
     }
     /// Which More-tab groups are expanded (S2). Insights + Body stay open at rest; Data + App collapse to
     /// just their header until tapped. Persisted (#860 item 2): the user's open/closed choice must SURVIVE
@@ -148,7 +154,11 @@ struct RootTabView: View {
             // Coach is absent: `tabPaths` and `scrollTop` are indexed by tag, and More stays tag 4 in both
             // shapes, so a wearer's More tab keeps its identity, its navigation path and its scroll
             // position across a flip instead of inheriting Coach's.
-            if coachEnabled {
+            // Fork extra: the Lift Log, one tap from anywhere — today's program sits at its top.
+            if liftTabEnabled {
+                tab(LiftLogView(), "Training", "dumbbell.fill", path: $tabPaths[6], scrollSignal: scrollTop[6]).tag(6)
+            }
+            if showsCoachTab {
                 tab(CoachView(), "Coach", "sparkles", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
             }
             // Fork extra: Drinks takes the fourth slot when Coach is off. Not both: an iPhone tab bar shows
@@ -168,6 +178,10 @@ struct RootTabView: View {
             if !enabled && selectedTab == 3 { selectedTab = 0 }
             // Coach coming back takes the Drinks slot (see `showsDrinksTab`).
             if enabled && selectedTab == 5 { selectedTab = 0 }
+        }
+        .onChangeCompat(of: liftTabEnabled) { enabled in
+            if !enabled && selectedTab == 6 { selectedTab = 0 }
+            if enabled && (selectedTab == 3 || selectedTab == 5) { selectedTab = 0 }
         }
         // #1841: the same "Hide bar when scrolling" preference Android drives its own bar with. Here the
         // system owns the behaviour — iOS 26's tab bar MINIMISES to a pill on scroll down rather than
@@ -242,6 +256,12 @@ struct RootTabView: View {
                 // wearer would land on a BLANK tab. Dropping the request leaves them where they were, which
                 // is the honest answer for a feature that is switched off.
                 guard coachEnabled else {
+                    router.requestedDestination = nil
+                    break
+                }
+                // Fork extra: with the Lift Log in Coach's slot, Coach opens as a sheet instead.
+                guard showsCoachTab else {
+                    routedPillar = .coach
                     router.requestedDestination = nil
                     break
                 }
@@ -488,7 +508,11 @@ struct RootTabView: View {
                 moreSection("Insights") {
                     MoreRow("What Moves You", "wand.and.sparkles", .insightsHub)
                     MoreRow("Intelligence", "brain.head.profile", .intelligence)
-                    // K3: Coach promoted to a top-level tab — no longer listed under More.
+                    // K3: Coach promoted to a top-level tab — no longer listed under More, unless the
+                    // fork's Lift Log tab has taken its slot.
+                    if coachEnabled && liftTabEnabled {
+                        MoreRow("Coach", "sparkles", .coach)
+                    }
                     MoreRow("Insights", "lightbulb.fill", .insights)
                     MoreRow("Explore", "square.grid.2x2.fill", .explore)
                     MoreRow("Compare", "rectangle.split.2x1.fill", .compare)
@@ -496,7 +520,13 @@ struct RootTabView: View {
                 moreSection("Body") {
                     MoreRow("Live", "waveform.path.ecg", .live)
                     MoreRow("Workouts", "figure.run", .workouts)
-                    MoreRow("Lift Log", "dumbbell.fill", .liftLog)
+                    if !liftTabEnabled {
+                        MoreRow("Lift Log", "dumbbell.fill", .liftLog)
+                    }
+                    // Fork extra: Drinks moves here while the Lift Log tab holds the fourth slot.
+                    if liftTabEnabled {
+                        MoreRow("Drinks", "drop.fill", .drinks)
+                    }
                     MoreRow("Health", "heart.text.square.fill", .health)
                     MoreRow("Lab Book", "books.vertical.fill", .labBook)
                     MoreRow("Stress", "bolt.heart.fill", .stress)
@@ -620,6 +650,7 @@ struct RootTabView: View {
 /// registration in `moreTab`.
 private enum MoreDestination: Hashable {
     case insightsHub, intelligence, coach, insights, explore, compare
+    case drinks
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
@@ -632,6 +663,7 @@ private enum MoreDestination: Hashable {
         case .insights:        InsightsView()
         case .explore:         MetricExplorerView()
         case .compare:         CompareView()
+        case .drinks:          DrinksScreen()
         case .live:            LiveView()
         case .workouts:        WorkoutsView()
         case .liftLog:         LiftLogView()

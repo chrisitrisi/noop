@@ -46,6 +46,11 @@ struct LiftLogView: View {
     @State private var pickingLiftFile = false
     #endif
 
+    /// Fork extra: programs pinned to a weekday, and whether warm-up sets are offered.
+    @AppStorage(LiftTodayProgram.pinsKey) private var weekdayPinsRaw = ""
+    @AppStorage(LiftForkPrefs.warmupKey) private var warmupSets = true
+    @AppStorage(LiftForkPrefs.tabKey) private var liftTab = true
+
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
     private var unitSystem: UnitSystem { UnitSystem(rawValue: unitSystemRaw) ?? .metric }
 
@@ -56,6 +61,7 @@ struct LiftLogView: View {
             onRefresh: { await load() }
         ) {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                todayCard
                 headerCard
                 programsSection
                 weekSection
@@ -122,6 +128,66 @@ struct LiftLogView: View {
         }
     }
 
+    // MARK: - Today's program (fork extra)
+
+    private var todayWeekday: Int { Calendar.current.component(.weekday, from: Date()) }
+
+    private var todaysProgram: LiftProgramRow? {
+        let id = LiftTodayProgram.suggestion(weekday: todayWeekday,
+                                             programs: programs.map { ($0.id, $0.name) },
+                                             pins: LiftTodayProgram.decodePins(weekdayPinsRaw))
+        return programs.first { $0.id == id }
+    }
+
+    /// The day's program, one tap from starting. Any other program stays startable from the list below.
+    @ViewBuilder
+    private var todayCard: some View {
+        if loaded, let program = todaysProgram {
+            NoopCard(tint: StrandPalette.effortColor) {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    Text(String(localized: "Today · \(LiftTodayProgram.weekdayName(todayWeekday))"))
+                        .strandOverline()
+                    HStack(alignment: .center, spacing: NoopMetrics.gap) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(program.name)
+                                .font(StrandFont.title2)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let note = program.note, !note.isEmpty {
+                                Text(note)
+                                    .font(StrandFont.caption)
+                                    .foregroundStyle(StrandPalette.textSecondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(session.isActive ? "Running" : "Start") { Task { await start(program) } }
+                            .buttonStyle(.noopPrimary)
+                            .frame(maxWidth: 110)
+                            .accessibilityLabel(String(localized: "Start today's program"))
+                    }
+                    Text("Want a different one? Pick any program below. Long-press a program to make it this weekday's suggestion.")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if loaded, !programs.isEmpty {
+            NoopCard {
+                Text("No program for \(LiftTodayProgram.weekdayName(todayWeekday)) yet. Long-press a program below to suggest it on this weekday, or start the first word of its name with the day (\"Di …\", \"Tue …\").")
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func pin(_ program: LiftProgramRow?, weekday: Int) {
+        var pins = LiftTodayProgram.decodePins(weekdayPinsRaw)
+        pins[weekday] = program?.id
+        weekdayPinsRaw = LiftTodayProgram.encodePins(pins)
+    }
+
     // MARK: - Programs
 
     private var programsSection: some View {
@@ -155,6 +221,40 @@ struct LiftLogView: View {
                 }
                 .buttonStyle(NoopButtonStyle(.secondary))
             }
+
+            // Fork extra: an optional warm-up set (about 55 % of the working weight) before each
+            // weighted exercise. It is skippable per exercise, and left out on its own when the
+            // muscle has already been worked earlier in the session.
+            NoopCard {
+                Toggle(isOn: $warmupSets) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Suggest warm-up sets")
+                            .font(StrandFont.body)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("One light set at a bit over half the working weight before each weighted exercise. Skip it any time; it is left out when the muscle is already warm.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(StrandPalette.effortColor)
+            }
+            #if os(iOS)
+            NoopCard {
+                Toggle(isOn: $liftTab) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Training tab")
+                            .font(StrandFont.body)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("Shows the Lift Log in the tab bar. Coach and Drinks move to More while it is on.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(StrandPalette.effortColor)
+            }
+            #endif
         }
     }
 
@@ -203,6 +303,20 @@ struct LiftLogView: View {
                     .accessibilityLabel("Start this program")
             }
         }
+        .contextMenu {
+            let pins = LiftTodayProgram.decodePins(weekdayPinsRaw)
+            ForEach(1...7, id: \.self) { day in
+                let pinned = pins[day] == program.id
+                Button {
+                    pin(pinned ? nil : program, weekday: day)
+                } label: {
+                    Label(pinned
+                          ? String(localized: "Stop suggesting on \(LiftTodayProgram.weekdayName(day))")
+                          : String(localized: "Suggest on \(LiftTodayProgram.weekdayName(day))"),
+                          systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
+        }
     }
 
     // MARK: - Start a session
@@ -231,7 +345,9 @@ struct LiftLogView: View {
                                 note: item.note,
                                 // Carried so a set added or dropped mid-session can be written back
                                 // onto the line it came from, and be there next time.
-                                programItemId: item.id)
+                                programItemId: item.id,
+                                // Fork extra: a warm-up only makes sense where there is a weight to warm up to.
+                                offersWarmup: warmupSets && (item.targetWeightKg ?? 0) > 0)
         }
         // Refuse to start a second session over a running one: two live sessions would both claim
         // the strap gesture and both write the in-flight snapshot.
