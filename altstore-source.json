@@ -20,6 +20,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "12.3.0",
+          "buildVersion": "444",
+          "date": "2026-11-30",
+          "localizedDescription": "• Import set-per-row CSV into the Lift Log and show each exercise's history\n• Back Up NOOP shortcut action for a backup before every update",
+          "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.3.0/NOOP-ios-unsigned-v12.3.0.ipa",
+          "size": 22176763,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.1",
           "buildVersion": "443",
           "date": "2026-11-27",
@@ -1492,12 +1501,12 @@
           "NSMotionUsageDescription": "NOOP reads your iPhone's step count for a walking or running workout to show steps in the activity summary. It stays on your device. Nothing leaves it."
         }
       },
-      "version": "12.2.1",
-      "buildVersion": "443",
-      "versionDate": "2026-11-27",
-      "versionDescription": "• Neue Kurzbefehl-Aktion „Wasser-Check“: Liegst du beim Trinken hinter dem Plan, vibriert die Whoop und du bekommst eine Mitteilung. Zählt auch Wasser aus Apple Health (z. B. aus wger).\n• Die Flamme der Trage-Serie steht im Stromsparmodus still und spart Akku.\n• SideStore zeigt bei Updates jetzt an, was neu ist.",
-      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.2.1/NOOP-ios-unsigned-v12.2.1.ipa",
-      "size": 22090614,
+      "version": "12.3.0",
+      "buildVersion": "444",
+      "versionDate": "2026-11-30",
+      "versionDescription": "• Import set-per-row CSV into the Lift Log and show each exercise's history\n• Back Up NOOP shortcut action for a backup before every update",
+      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.3.0/NOOP-ios-unsigned-v12.3.0.ipa",
+      "size": 22176763,
       "minOSVersion": "17.0"
     }
   ],
