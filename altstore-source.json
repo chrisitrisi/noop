@@ -20,6 +20,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "12.4.0",
+          "buildVersion": "445",
+          "date": "2026-12-01",
+          "localizedDescription": "Neu: Training-Tab in der Tab-Leiste mit dem heutigen Programm oben (ein Tipp zum Starten). Optionaler Aufwärmsatz pro Übung mit vorgeschlagenem Gewicht (ca. 55 %), überspringbar. Pausen-Ring in der Dynamic Island, der während der Pause herunterläuft.",
+          "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.4.0/NOOP-ios-unsigned-v12.4.0.ipa",
+          "size": 22227816,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.0",
           "buildVersion": "444",
           "date": "2026-11-30",
@@ -1501,12 +1510,12 @@
           "NSMotionUsageDescription": "NOOP reads your iPhone's step count for a walking or running workout to show steps in the activity summary. It stays on your device. Nothing leaves it."
         }
       },
-      "version": "12.3.0",
-      "buildVersion": "444",
-      "versionDate": "2026-11-30",
-      "versionDescription": "• Import set-per-row CSV into the Lift Log and show each exercise's history\n• Back Up NOOP shortcut action for a backup before every update",
-      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.3.0/NOOP-ios-unsigned-v12.3.0.ipa",
-      "size": 22176763,
+      "version": "12.4.0",
+      "buildVersion": "445",
+      "versionDate": "2026-12-01",
+      "versionDescription": "Neu: Training-Tab in der Tab-Leiste mit dem heutigen Programm oben (ein Tipp zum Starten). Optionaler Aufwärmsatz pro Übung mit vorgeschlagenem Gewicht (ca. 55 %), überspringbar. Pausen-Ring in der Dynamic Island, der während der Pause herunterläuft.",
+      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.4.0/NOOP-ios-unsigned-v12.4.0.ipa",
+      "size": 22227816,
       "minOSVersion": "17.0"
     }
   ],
