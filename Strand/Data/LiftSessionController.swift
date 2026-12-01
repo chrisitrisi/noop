@@ -308,14 +308,16 @@ final class LiftSessionController: ObservableObject {
             return Presentation(
                 isResting: true, exercise: item.exercise,
                 status: ready ? String(localized: "Ready for the next set")
-                              : String(localized: "Resting after set \(slot.setIndex)"),
+                    : (slot.setIndex == 0 ? String(localized: "Resting after warm-up")
+                                          : String(localized: "Resting after set \(slot.setIndex)")),
                 detail: detail, next: next,
                 stageStartedAt: started,
                 restEndsAt: Date(timeIntervalSince1970: TimeInterval(endsAt)))
         default:
             return Presentation(
                 isResting: false, exercise: item.exercise,
-                status: String(localized: "Set \(slot.setIndex)"),
+                status: slot.setIndex == 0 ? String(localized: "Warm-up set")
+                                           : String(localized: "Set \(slot.setIndex)"),
                 detail: detail, next: next,
                 stageStartedAt: started, restEndsAt: nil)
         }
@@ -329,6 +331,7 @@ final class LiftSessionController: ObservableObject {
     /// number. "Last set" while the final set is worked; "All sets done" once it is.
     static func nextLine(_ engine: LiftSessionEngine) -> String {
         if let upcoming = engine.upcomingSlot, let item = engine.planItem(for: upcoming) {
+            if upcoming.setIndex == 0 { return String(localized: "Next: Warm-up · \(item.exercise)") }
             return String(localized: "Next: Set \(upcoming.setIndex) · \(item.exercise)")
         }
         return engine.allCompleted ? String(localized: "All sets done") : String(localized: "Last set")
@@ -391,6 +394,7 @@ final class LiftSessionController: ObservableObject {
     }
 
     func isWarmup(_ slot: LiftSlot) -> Bool {
+        if slot.setIndex == 0 { return true }
         if let row = engine?.recordedSet(for: slot) { return row.isWarmup }
         return pendingWarmups.contains(slot)
     }
@@ -449,6 +453,14 @@ final class LiftSessionController: ObservableObject {
         guard engine?.addExercise(line) == true else { return false }
         persist()
         return true
+    }
+
+    /// Fork extra: skip an exercise's warm-up set for this session.
+    func skipWarmup(exercise index: Int) {
+        guard engine?.plan.indices.contains(index) == true else { return }
+        engine?.skipWarmup(exercise: index)
+        pendingValues.removeValue(forKey: LiftSessionEngine.warmupSlot(index))
+        persist()
     }
 
     /// Drop the last pending set of an exercise. See `LiftSessionEngine.canRemoveSet(fromExercise:)`

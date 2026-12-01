@@ -2,6 +2,7 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 import WhoopStore
+import UniformTypeIdentifiers
 
 // The Lift Log: build a program once, then run it in the gym by tapping through it.
 //
@@ -34,6 +35,23 @@ struct LiftLogView: View {
     @State private var weekCounts: [LiftMuscle: Double] = [:]
     /// The session whose detail sheet is open.
     @State private var viewing: SessionDetailTarget?
+    /// Every exercise ever logged, most recently trained first (fork extra).
+    @State private var exercises: [LiftExerciseOverview] = []
+    @State private var showAllExercises = false
+    /// The exercise whose history sheet is open.
+    @State private var viewingExercise: ExerciseHistoryTarget?
+    /// What the last lift import did, shown in an alert.
+    @State private var importSummary: String?
+    #if os(macOS)
+    @State private var pickingLiftFile = false
+    #endif
+
+    /// Fork extra: programs pinned to a weekday, and whether warm-up sets are offered.
+    @AppStorage(LiftTodayProgram.pinsKey) private var weekdayPinsRaw = ""
+    @AppStorage(LiftForkPrefs.warmupKey) private var warmupSets = true
+    @AppStorage(LiftForkPrefs.tabKey) private var liftTab = true
+    @AppStorage(TabBarLayout.storageKey) private var tabBarCSV: String?
+    @AppStorage("noop.coachEnabled") private var coachEnabled = true
 
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
     private var unitSystem: UnitSystem { UnitSystem(rawValue: unitSystemRaw) ?? .metric }
@@ -45,9 +63,11 @@ struct LiftLogView: View {
             onRefresh: { await load() }
         ) {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                todayCard
                 headerCard
                 programsSection
                 weekSection
+                exercisesSection
                 historySection
             }
         }
@@ -65,6 +85,18 @@ struct LiftLogView: View {
         .sheet(item: $viewing) { target in
             LiftSessionDetailSheet(session: target.session) { await load() }
         }
+        .sheet(item: $viewingExercise) { target in
+            LiftExerciseHistorySheet(exercise: target.id)
+        }
+        .alert(importSummary ?? "", isPresented: Binding(get: { importSummary != nil },
+                                                         set: { if !$0 { importSummary = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+        #if os(macOS)
+        .fileImporter(isPresented: $pickingLiftFile, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            if case .success(let url) = result { Task { await importLifts(from: url) } }
+        }
+        #endif
     }
 
     // MARK: - Header
@@ -96,6 +128,66 @@ struct LiftLogView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    // MARK: - Today's program (fork extra)
+
+    private var todayWeekday: Int { Calendar.current.component(.weekday, from: Date()) }
+
+    private var todaysProgram: LiftProgramRow? {
+        let id = LiftTodayProgram.suggestion(weekday: todayWeekday,
+                                             programs: programs.map { ($0.id, $0.name) },
+                                             pins: LiftTodayProgram.decodePins(weekdayPinsRaw))
+        return programs.first { $0.id == id }
+    }
+
+    /// The day's program, one tap from starting. Any other program stays startable from the list below.
+    @ViewBuilder
+    private var todayCard: some View {
+        if loaded, let program = todaysProgram {
+            NoopCard(tint: StrandPalette.effortColor) {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    Text(String(localized: "Today · \(LiftTodayProgram.weekdayName(todayWeekday))"))
+                        .strandOverline()
+                    HStack(alignment: .center, spacing: NoopMetrics.gap) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(program.name)
+                                .font(StrandFont.title2)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let note = program.note, !note.isEmpty {
+                                Text(note)
+                                    .font(StrandFont.caption)
+                                    .foregroundStyle(StrandPalette.textSecondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(session.isActive ? "Running" : "Start") { Task { await start(program) } }
+                            .buttonStyle(.noopPrimary)
+                            .frame(maxWidth: 110)
+                            .accessibilityLabel(String(localized: "Start today's program"))
+                    }
+                    Text("Want a different one? Pick any program below. Long-press a program to make it this weekday's suggestion.")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if loaded, !programs.isEmpty {
+            NoopCard {
+                Text("No program for \(LiftTodayProgram.weekdayName(todayWeekday)) yet. Long-press a program below to suggest it on this weekday, or start the first word of its name with the day (\"Di …\", \"Tue …\").")
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func pin(_ program: LiftProgramRow?, weekday: Int) {
+        var pins = LiftTodayProgram.decodePins(weekdayPinsRaw)
+        pins[weekday] = program?.id
+        weekdayPinsRaw = LiftTodayProgram.encodePins(pins)
     }
 
     // MARK: - Programs
@@ -131,8 +223,59 @@ struct LiftLogView: View {
                 }
                 .buttonStyle(NoopButtonStyle(.secondary))
             }
+
+            // Fork extra: an optional warm-up set (about 55 % of the working weight) before each
+            // weighted exercise. It is skippable per exercise, and left out on its own when the
+            // muscle has already been worked earlier in the session.
+            NoopCard {
+                Toggle(isOn: $warmupSets) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Suggest warm-up sets")
+                            .font(StrandFont.body)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("One light set at a bit over half the working weight before each weighted exercise. Skip it any time; it is left out when the muscle is already warm.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(StrandPalette.effortColor)
+            }
+            #if os(iOS)
+            NoopCard {
+                Toggle(isOn: trainingOnBar) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Training tab")
+                            .font(StrandFont.body)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("Shows the Lift Log in the tab bar. Settings > Tab bar chooses the rest.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(StrandPalette.effortColor)
+            }
+            #endif
         }
     }
+
+    #if os(iOS)
+    /// Whether Training sits on the tab bar, through the same `TabBarLayout` value Settings > Tab bar edits.
+    /// Turning it on when the bar is full replaces the last item, since the switch promises the tab.
+    private var trainingOnBar: Binding<Bool> {
+        Binding(
+            get: { TabBarLayout.resolve(csv: tabBarCSV, coachEnabled: coachEnabled, liftTab: liftTab)
+                .contains(.training) },
+            set: { on in
+                var items = TabBarLayout.resolve(csv: tabBarCSV, coachEnabled: coachEnabled, liftTab: liftTab)
+                    .filter { $0 != .training }
+                if on { items = Array(items.prefix(TabBarLayout.maxItems - 1)) + [.training] }
+                tabBarCSV = TabBarLayout.encode(items)
+            }
+        )
+    }
+    #endif
 
     private var emptyState: some View {
         NoopCard {
@@ -179,6 +322,20 @@ struct LiftLogView: View {
                     .accessibilityLabel("Start this program")
             }
         }
+        .contextMenu {
+            let pins = LiftTodayProgram.decodePins(weekdayPinsRaw)
+            ForEach(1...7, id: \.self) { day in
+                let pinned = pins[day] == program.id
+                Button {
+                    pin(pinned ? nil : program, weekday: day)
+                } label: {
+                    Label(pinned
+                          ? String(localized: "Stop suggesting on \(LiftTodayProgram.weekdayName(day))")
+                          : String(localized: "Suggest on \(LiftTodayProgram.weekdayName(day))"),
+                          systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
+        }
     }
 
     // MARK: - Start a session
@@ -207,7 +364,9 @@ struct LiftLogView: View {
                                 note: item.note,
                                 // Carried so a set added or dropped mid-session can be written back
                                 // onto the line it came from, and be there next time.
-                                programItemId: item.id)
+                                programItemId: item.id,
+                                // Fork extra: a warm-up only makes sense where there is a weight to warm up to.
+                                offersWarmup: warmupSets && (item.targetWeightKg ?? 0) > 0)
         }
         // Refuse to start a second session over a running one: two live sessions would both claim
         // the strap gesture and both write the in-flight snapshot.
@@ -311,6 +470,122 @@ struct LiftLogView: View {
         }
     }
 
+    // MARK: - Exercises (fork extra)
+
+    private var exercisesSection: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            SectionHeader("Exercises", overline: "Progress")
+            if exercises.isEmpty {
+                NoopCard {
+                    Text("Each exercise you log gets its own history here: every set, last time and last week.")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                let shown = showAllExercises ? exercises : Array(exercises.prefix(6))
+                ForEach(shown) { exercise in
+                    Button {
+                        viewingExercise = ExerciseHistoryTarget(id: exercise.name)
+                    } label: {
+                        exerciseRow(exercise)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if exercises.count > 6 && !showAllExercises {
+                    Button {
+                        showAllExercises = true
+                    } label: {
+                        Text("Show all exercises (\(exercises.count))")
+                    }
+                    .buttonStyle(NoopButtonStyle(.tertiary))
+                }
+            }
+            // A set-per-row CSV (wger's "Export lifts for NOOP", or a Hevy export) into the Lift Log.
+            Button {
+                pickLiftFile()
+            } label: {
+                Label("Import lifts (CSV)", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(NoopButtonStyle(.secondary))
+        }
+    }
+
+    private func exerciseRow(_ exercise: LiftExerciseOverview) -> some View {
+        NoopCard {
+            HStack(spacing: NoopMetrics.gap) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: exercise.name)
+                        .font(StrandFont.headline)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                    Text(String(localized: "Last: \(Date(timeIntervalSince1970: TimeInterval(exercise.lastTs)).formatted(date: .abbreviated, time: .omitted)) · \(exercise.sessionCount) sessions"))
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func pickLiftFile() {
+        #if os(iOS)
+        Task {
+            guard let url = await DocumentPicker.importFile([.commaSeparatedText, .plainText]) else { return }
+            await importLifts(from: url)
+        }
+        #else
+        pickingLiftFile = true
+        #endif
+    }
+
+    /// Reads the file into the Lift Log. Ids come from each session's start and title, so importing the
+    /// same file again overwrites instead of duplicating. New exercise names are remembered; names the
+    /// user already classified keep their muscles.
+    private func importLifts(from url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+              let store = await repo.storeHandle() else {
+            importSummary = String(localized: "The file could not be read.")
+            return
+        }
+        let result = LiftLogImport.parse(csv: text)
+        guard !result.sessions.isEmpty else {
+            importSummary = String(localized: "Nothing to import in this file.")
+            return
+        }
+        var setCount = 0
+        for session in result.sessions {
+            let (sessionRow, setRows) = LiftLogImport.rows(for: session, deviceId: repo.deviceId,
+                                                           sport: LiftSessionView.sport)
+            _ = try? await store.upsertLiftSessions([sessionRow])
+            _ = try? await store.upsertLiftSets(setRows)
+            setCount += setRows.count
+        }
+        let known = Set(((try? await store.liftExercises(deviceId: repo.deviceId)) ?? []).map(\.name))
+        let now = Int(Date().timeIntervalSince1970)
+        var newNames: [String: Int] = [:]
+        for session in result.sessions {
+            let ts = Int(session.start.timeIntervalSince1970)
+            for set in session.sets where !known.contains(set.exercise) {
+                newNames[set.exercise] = max(newNames[set.exercise] ?? 0, ts)
+            }
+        }
+        if !newNames.isEmpty {
+            _ = try? await store.upsertLiftExercises(newNames.map {
+                LiftExerciseRow(id: UUID().uuidString, deviceId: repo.deviceId, name: $0.key,
+                                primaryMuscle: nil, createdAt: now, lastUsedTs: $0.value)
+            })
+        }
+        importSummary = String(localized: "Imported \(result.sessions.count) sessions with \(setCount) sets.")
+        await load()
+    }
+
     // MARK: - History
 
     private var historySection: some View {
@@ -371,8 +646,22 @@ struct LiftLogView: View {
         weekCounts = (try? await store.liftSetCounts(deviceId: repo.deviceId,
                                                       fromTs: now - 7 * 86_400,
                                                       toTs: now).fractional) ?? [:]
+        // Every finished session, imported history included, for the exercise list.
+        let allSessions = ((try? await store.liftSessions(deviceId: repo.deviceId, fromTs: 0,
+                                                          toTs: now + 86_400)) ?? [])
+            .filter { $0.endTs != nil }
+        var setsBySession: [String: [LiftSetRow]] = [:]
+        for session in allSessions {
+            setsBySession[session.id] = (try? await store.liftSets(sessionId: session.id)) ?? []
+        }
+        exercises = LiftExerciseHistory.overview(sessions: allSessions, setsBySession: setsBySession)
         loaded = true
     }
+}
+
+/// The exercise whose history sheet is open; its id is the exercise name.
+private struct ExerciseHistoryTarget: Identifiable {
+    let id: String
 }
 
 /// The session whose detail is being read back. A wrapper rather than a retroactive `Identifiable`

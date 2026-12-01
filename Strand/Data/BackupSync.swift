@@ -40,6 +40,18 @@ enum BackupSync {
         nowMs - lastBackupMs >= thresholdMs
     }
 
+    /// Minimum gap between two backups the "Back Up NOOP" Shortcut action writes (fork extra, Apple-only).
+    /// Meant for a "When SideStore is opened" automation; SideStore is opened for refreshes too, and
+    /// without a gap every opening would write a snapshot and the keep-N prune would push a week of daily
+    /// rollback points out within a day.
+    static let shortcutMinGapMs = 30 * 60 * 1000
+
+    /// Whether the Shortcut action should write a new snapshot: the last one is at least `minGapMs` old.
+    /// `lastBackupMs == 0` (never backed up) is always due.
+    static func shortcutBackupDue(lastBackupMs: Int, nowMs: Int, minGapMs: Int = shortcutMinGapMs) -> Bool {
+        lastBackupMs == 0 || nowMs - lastBackupMs >= minGapMs
+    }
+
     /// A fresh UTC second-resolution formatter. Created per call so the type stays trivially `Sendable`
     /// and there is no shared mutable `DateFormatter` to data-race; the cost is irrelevant at this rate.
     private static func stampFormatter() -> DateFormatter {

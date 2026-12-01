@@ -50,15 +50,22 @@ struct LiftLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                // The heart rate, where the island has the room for it, with the dumbbell standing in until
-                // the strap reports one — so this side is never the blank it was (Utku, 22 Sep 2026).
-                Label {
-                    Text(context.state.bpm.map(String.init) ?? "").monospacedDigit()
-                } icon: {
-                    Image(systemName: context.state.bpm == nil ? "dumbbell.fill" : "heart.fill")
+                // Fork extra: through a rest, a ring that runs down with the rest (as the wger fork's
+                // rest island did), so the time left reads at a glance from inside any other app.
+                if let ends = restRange(context.state) {
+                    restRing(ends, tint: tint)
+                        .frame(width: 20, height: 20)
+                } else {
+                    // The heart rate, where the island has the room for it, with the dumbbell standing in until
+                    // the strap reports one — so this side is never the blank it was (Utku, 22 Sep 2026).
+                    Label {
+                        Text(context.state.bpm.map(String.init) ?? "").monospacedDigit()
+                    } icon: {
+                        Image(systemName: context.state.bpm == nil ? "dumbbell.fill" : "heart.fill")
+                    }
+                    .font(Self.islandFont)
+                    .foregroundStyle(context.state.bpm == nil ? tint : StrandPalette.metricRose)
                 }
-                .font(Self.islandFont)
-                .foregroundStyle(context.state.bpm == nil ? tint : StrandPalette.metricRose)
             } compactTrailing: {
                 // Sized like the Lock Screen's clock: a running `Text(timerInterval:)` takes every point it
                 // is offered, which stretched the island and left the digits adrift in its middle with blank
@@ -74,8 +81,13 @@ struct LiftLiveActivity: Widget {
                             .multilineTextAlignment(.trailing)
                     }
             } minimal: {
-                Image(systemName: "dumbbell.fill").foregroundStyle(tint)
+                if let range = restRange(context.state) {
+                    restRing(range, tint: tint)
+                } else {
+                    Image(systemName: "dumbbell.fill").foregroundStyle(tint)
+                }
             }
+            .keylineTint(tint)
         }
     }
 
@@ -83,6 +95,25 @@ struct LiftLiveActivity: Widget {
     private static let clockFont = Font.system(size: 22, weight: .bold, design: .rounded)
     /// The Dynamic Island's compact face, shared by its heart rate, its clock and that clock's template.
     private static let islandFont = Font.system(size: 13, weight: .semibold, design: .rounded)
+
+    /// The running rest's span, when a rest is running and not yet over.
+    private func restRange(_ state: LiftActivityAttributes.ContentState) -> ClosedRange<Date>? {
+        guard let ends = state.restEndsAt, ends > state.stageStartedAt else { return nil }
+        return state.stageStartedAt...ends
+    }
+
+    /// A circular countdown that empties on its own over the rest — `ProgressView(timerInterval:)`
+    /// is driven by the dates, so it advances without the app pushing an update.
+    private func restRing(_ range: ClosedRange<Date>, tint: Color) -> some View {
+        ProgressView(timerInterval: range, countsDown: true) {
+            EmptyView()
+        } currentValueLabel: {
+            Image(systemName: "dumbbell.fill").font(.system(size: 7, weight: .bold))
+        }
+        .progressViewStyle(.circular)
+        .tint(tint)
+        .foregroundStyle(tint)
+    }
 
     /// Green while working, amber through the rest — the sheet's and the bar's colour language.
     private func tint(_ state: LiftActivityAttributes.ContentState) -> Color {

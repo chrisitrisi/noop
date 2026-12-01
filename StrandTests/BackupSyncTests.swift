@@ -37,6 +37,14 @@ final class BackupSyncTests: XCTestCase {
         XCTAssertEqual(sorted, [c, b, a])
     }
 
+    func testShortcutBackupWaitsHalfAnHourBetweenSnapshots() {
+        let last = 1_782_000_000_000
+        let minute = 60_000
+        XCTAssertTrue(BackupSync.shortcutBackupDue(lastBackupMs: 0, nowMs: last))                  // never backed up
+        XCTAssertFalse(BackupSync.shortcutBackupDue(lastBackupMs: last, nowMs: last + 29 * minute))
+        XCTAssertTrue(BackupSync.shortcutBackupDue(lastBackupMs: last, nowMs: last + 30 * minute))
+    }
+
     func testIsBackupStale() {
         let last = 1_782_000_000_000
         let day = 24 * 60 * 60 * 1000

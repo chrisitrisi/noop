@@ -48,6 +48,9 @@ struct LiftPlanItem: Equatable {
     /// Added while the session ran (`LiftSessionEngine.addExercise`), so the program has no line for it
     /// yet; finishing offers to add one.
     var addedInSession: Bool
+    /// Fork extra: whether the session offers a warm-up set (slot `setIndex == 0`) ahead of this line's
+    /// working sets. Skipping it clears the flag for this session only.
+    var offersWarmup: Bool
 
     /// Rest used when a program line does not specify one. Two minutes sits in the middle of the
     /// range the hypertrophy literature uses for compound work, and is only a starting value: what
@@ -65,7 +68,8 @@ struct LiftPlanItem: Equatable {
          targetWeightKg: Double? = nil,
          note: String? = nil,
          programItemId: String? = nil,
-         addedInSession: Bool = false) {
+         addedInSession: Bool = false,
+         offersWarmup: Bool = false) {
         self.exercise = exercise
         self.primaryMuscle = primaryMuscle
         self.secondaryMuscles = secondaryMuscles
@@ -78,7 +82,13 @@ struct LiftPlanItem: Equatable {
         self.note = note
         self.programItemId = programItemId
         self.addedInSession = addedInSession
+        self.offersWarmup = offersWarmup
     }
+
+    /// Rest after a warm-up set: shorter than a working rest, because a warm-up is not meant to tire.
+    static let warmupRestCapSec = 60
+    /// The warm-up suggestion's share of the working weight (55 %, the middle of 50–60 %).
+    static let warmupFraction = 0.55
 }
 
 /// One set as actually performed.
@@ -234,10 +244,15 @@ struct LiftSessionEngine: Equatable {
     var upcomingSlot: LiftSlot? {
         switch stage {
         case .warmup:
-            return nextPendingSlot
+            return routed(nextPendingSlot)
         case .working(let slot), .resting(let slot, _):
-            return slots(forExercise: slot.exerciseIndex).first { !isCompleted($0) && $0 != slot }
-                ?? allSlots.first { !isCompleted($0) && $0 != slot }
+            if slot.setIndex == 0 {
+                return slots(forExercise: slot.exerciseIndex).first { !isCompleted($0) } ?? routed(nextPendingSlot)
+            }
+            if let same = slots(forExercise: slot.exerciseIndex).first(where: { !isCompleted($0) && $0 != slot }) {
+                return same
+            }
+            return routed(allSlots.first { !isCompleted($0) && $0 != slot })
         case .finished:
             return nil
         }
@@ -292,6 +307,7 @@ struct LiftSessionEngine: Equatable {
     /// `lastSession` is this exercise's previous session by set number — the one layer the engine
     /// cannot know. The caller supplies it; a set number it lacks falls through to the target.
     func carry(for slot: LiftSlot, lastSession: [Int: LiftSetCarry]) -> LiftSetCarry {
+        if slot.setIndex == 0 { return warmupCarry(exercise: slot.exerciseIndex, lastSession: lastSession) }
         let previous = previousSetInSession(for: slot).map { values(of: $0.slot, lastSession: lastSession) }
         let last = lastSession[slot.setIndex]
         let item = planItem(for: slot)
@@ -311,6 +327,75 @@ struct LiftSessionEngine: Equatable {
     /// was performed is complete whether or not anything was typed into it (Utku, 21 Sep 2026).
     var unperformedSlots: [LiftSlot] {
         allSlots.filter { !isCompleted($0) }
+    }
+
+    // MARK: - Warm-up set (fork extra)
+    //
+    // An optional warm-up is the slot with `setIndex == 0`. It sits OUTSIDE `allSlots`, so a skipped or
+    // ignored warm-up is never an unfinished set, never counts as a working set and never moves a
+    // program's set count. It is recorded with `isWarmup`, which keeps it out of volume and muscle counts.
+
+    /// The warm-up slot of an exercise.
+    static func warmupSlot(_ exerciseIndex: Int) -> LiftSlot {
+        LiftSlot(exerciseIndex: exerciseIndex, setIndex: 0)
+    }
+
+    /// Whether any working set of an exercise has been performed.
+    func hasWorkingSet(exercise index: Int) -> Bool {
+        sets.contains { $0.exerciseIndex == index && $0.setIndex > 0 }
+    }
+
+    /// Whether the muscle an exercise trains has already been worked earlier in this session — the case
+    /// where a warm-up is usually unnecessary ("I already did a chest exercise").
+    func muscleAlreadyWarm(exercise index: Int) -> Bool {
+        guard plan.indices.contains(index), let muscle = plan[index].primaryMuscle else { return false }
+        return sets.contains { set in
+            set.exerciseIndex != index && plan.indices.contains(set.exerciseIndex)
+                && (plan[set.exerciseIndex].primaryMuscle == muscle
+                    || plan[set.exerciseIndex].secondaryMuscles.contains(muscle))
+        }
+    }
+
+    /// Whether the warm-up row is drawn for an exercise: offered, done, or being worked/rested from.
+    func showsWarmup(exercise index: Int) -> Bool {
+        guard plan.indices.contains(index) else { return false }
+        let slot = Self.warmupSlot(index)
+        return isCompleted(slot) || currentSlot == slot
+            || (plan[index].offersWarmup && !hasWorkingSet(exercise: index))
+    }
+
+    /// Whether the big button (and the strap) should go to the warm-up before this exercise's first set:
+    /// offered, not done, nothing of the exercise lifted yet, and the muscle not already warm.
+    func warmupDue(exercise index: Int) -> Bool {
+        guard plan.indices.contains(index), plan[index].offersWarmup else { return false }
+        return !isCompleted(Self.warmupSlot(index)) && !hasWorkingSet(exercise: index)
+            && !muscleAlreadyWarm(exercise: index)
+    }
+
+    /// The slot the session actually goes to instead of `slot`: the warm-up when it is due.
+    private func routed(_ slot: LiftSlot?) -> LiftSlot? {
+        guard let slot, slot.setIndex > 0, warmupDue(exercise: slot.exerciseIndex) else { return slot }
+        return Self.warmupSlot(slot.exerciseIndex)
+    }
+
+    /// The warm-up suggestion: about 55 % of the first working set's weight, rounded to what a gym has
+    /// (2.5 kg steps from 20 kg, else whole kilos), at the working reps. Nil weight when the line has none.
+    func warmupCarry(exercise index: Int, lastSession: [Int: LiftSetCarry]) -> LiftSetCarry {
+        let working = carry(for: LiftSlot(exerciseIndex: index, setIndex: 1), lastSession: lastSession)
+        let weight = working.weightKg.flatMap { kg -> Double? in
+            guard kg > 0 else { return nil }
+            let raw = kg * LiftPlanItem.warmupFraction
+            let step = raw >= 20 ? 2.5 : 1.0
+            return max(step, (raw / step).rounded() * step)
+        }
+        return LiftSetCarry(weightKg: weight, reps: working.reps)
+    }
+
+    /// Drop the warm-up offer for one exercise in this session. Undoable.
+    mutating func skipWarmup(exercise index: Int) {
+        guard plan.indices.contains(index), plan[index].offersWarmup else { return }
+        pushHistory()
+        plan[index].offersWarmup = false
     }
 
     // MARK: - Actions
@@ -333,7 +418,7 @@ struct LiftSessionEngine: Equatable {
     mutating func advance(now: Int) {
         switch stage {
         case .warmup:
-            guard let next = nextPendingSlot else { return }
+            guard let next = routed(nextPendingSlot) else { return }
             start(next, now: now)
 
         case .working(let slot):
@@ -341,9 +426,10 @@ struct LiftSessionEngine: Equatable {
             // Timing only: the numbers stay grey until typed (see `carry(for:lastSession:)`).
             sets.append(LiftRecordedSet(
                 exerciseIndex: slot.exerciseIndex, setIndex: slot.setIndex,
-                weightKg: nil, reps: nil, rpe: nil, isWarmup: false,
+                weightKg: nil, reps: nil, rpe: nil, isWarmup: slot.setIndex == 0,
                 startTs: stageStartedAt, endTs: now, restSec: nil))
-            let rest = planItem(for: slot)?.restSec ?? LiftPlanItem.defaultRestSec
+            var rest = planItem(for: slot)?.restSec ?? LiftPlanItem.defaultRestSec
+            if slot.setIndex == 0 { rest = min(rest, LiftPlanItem.warmupRestCapSec) }
             stage = .resting(slot, endsAt: now + rest)
             stageStartedAt = now
 
@@ -354,7 +440,7 @@ struct LiftSessionEngine: Equatable {
             if let i = sets.firstIndex(where: { $0.slot == slot }) {
                 sets[i].restSec = max(0, now - stageStartedAt)
             }
-            if let next = slotAfter(slot) {
+            if let next = routed(slotAfter(slot)) {
                 stage = .working(next)
                 stageStartedAt = now
             } else {
