@@ -22,9 +22,12 @@ struct RootTabView: View {
     /// attached and would otherwise keep posting AI notifications for a feature the wearer switched off.
     @AppStorage("noop.coachEnabled") private var coachEnabled = true
     @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
-    /// Fork extra: the Lift Log as its own tab (tag 6), in the fourth slot. Coach and Drinks, which
-    /// otherwise take that slot, move into the More list while it is on.
+    /// Fork extra: the pre-customisation Training-tab switch. Read only to derive the bar for a wearer who
+    /// has never customised it (`TabBarLayout.legacy`), so an update does not rearrange their tabs.
     @AppStorage(LiftForkPrefs.tabKey) private var liftTabEnabled = true
+    /// Fork extra: the screens on the bar between Today and More, as `TabBarLayout` CSV. Nil until the
+    /// wearer customises it in Settings > Tab bar.
+    @AppStorage(TabBarLayout.storageKey) private var tabBarCSV: String?
 
     /// The live gym session, owned at the app root — see `LiftSessionController`.
     @EnvironmentObject private var liftSession: LiftSessionController
@@ -61,16 +64,15 @@ struct RootTabView: View {
     /// scroll to their top anchor when their tab's token changes.
     @State private var scrollTop: [Int] = Array(repeating: 0, count: 7)
 
-    /// Fork extra: the Drinks tab (tag 5) fills Coach's slot while Coach is off.
-    private var showsDrinksTab: Bool { !coachEnabled && !liftTabEnabled }
-    /// Coach is a tab only while the Lift Log tab does not take its slot.
-    private var showsCoachTab: Bool { coachEnabled && !liftTabEnabled }
+    /// The customisable middle of the bar, left to right (fork extra).
+    private var barItems: [TabBarItem] {
+        TabBarLayout.resolve(csv: tabBarCSV, coachEnabled: coachEnabled, liftTab: liftTabEnabled)
+    }
+    /// Whether a screen sits on the bar; one that does not gets a row in the More list instead.
+    private func onBar(_ item: TabBarItem) -> Bool { barItems.contains(item) }
 
     /// The tags on the bar, left to right. Swipes step through this rather than tag ± 1.
-    private var visibleTabTags: [Int] {
-        [0, 1, 2] + (liftTabEnabled ? [6] : []) + (showsCoachTab ? [3] : [])
-            + (showsDrinksTab ? [5] : []) + [4]
-    }
+    private var visibleTabTags: [Int] { [0] + barItems.map(\.tag) + [4] }
     /// Which More-tab groups are expanded (S2). Insights + Body stay open at rest; Data + App collapse to
     /// just their header until tapped. Persisted (#860 item 2): the user's open/closed choice must SURVIVE
     /// leaving and re-entering the More tab (and relaunch), not reset to the seed every visit. Backed by an
@@ -145,43 +147,23 @@ struct RootTabView: View {
         // its dynamic interaction with scrolling content automatically; older supported releases use
         // the corresponding system material and safe-area behaviour from the same TabView.
         TabView(selection: nativeTabSelection) {
-            tab(todayTabRoot, "Today", "square.grid.2x2", path: $tabPaths[0], scrollSignal: scrollTop[0]).tag(0)
-            tab(TrendsView(), "Trends", "chart.line.uptrend.xyaxis", path: $tabPaths[1], scrollSignal: scrollTop[1]).tag(1)
-            tab(SleepView(), "Sleep", "bed.double", path: $tabPaths[2], scrollSignal: scrollTop[2]).tag(2)
-            // K3: Coach promoted to a top-level tab (was behind the More list). The sparkles icon
-            // matches the More-tab row and the macOS sidebar entry.
-            // Conditional on the master switch. The tags stay LITERAL rather than being renumbered when
-            // Coach is absent: `tabPaths` and `scrollTop` are indexed by tag, and More stays tag 4 in both
-            // shapes, so a wearer's More tab keeps its identity, its navigation path and its scroll
-            // position across a flip instead of inheriting Coach's.
-            // Fork extra: the Lift Log, one tap from anywhere — today's program sits at its top.
-            if liftTabEnabled {
-                tab(LiftLogView(), "Training", "dumbbell.fill", path: $tabPaths[6], scrollSignal: scrollTop[6]).tag(6)
-            }
-            if showsCoachTab {
-                tab(CoachView(), "Coach", "sparkles", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
-            }
-            // Fork extra: Drinks takes the fourth slot when Coach is off. Not both: an iPhone tab bar shows
-            // five items, and a sixth would fold the last two into a system "More" that collides with ours.
-            if showsDrinksTab {
-                tab(DrinksScreen(), "Drinks", "drop.fill", path: $tabPaths[5], scrollSignal: scrollTop[5]).tag(5)
+            tab(todayTabRoot, String(localized: "Today"), "square.grid.2x2", path: $tabPaths[0], scrollSignal: scrollTop[0]).tag(0)
+            // Fork extra: the middle of the bar is the wearer's choice (Settings > Tab bar). Each item keeps
+            // its literal tag: `tabPaths` and `scrollTop` are indexed by tag, and More stays tag 4 in every
+            // shape, so a tab keeps its identity, navigation path and scroll position across a rearrange.
+            ForEach(barItems) { item in
+                barTab(item).tag(item.tag)
             }
             moreTab(path: $tabPaths[4], scrollSignal: scrollTop[4]).tag(4)
         }
         .tint(StrandPalette.accent)
         // Daily wear-streak splash (fork extra): once per day, on top of whichever tab opens.
         .overlay { WearStreakSplashHost() }
-        // Switching Coach off while STANDING on it leaves `selectedTab` pointing at a tag no tab claims
-        // any more, which renders as an empty tab rather than as an error. Send that wearer to Today, and
-        // only in that case, so a flip made from anywhere else does not move them.
-        .onChangeCompat(of: coachEnabled) { enabled in
-            if !enabled && selectedTab == 3 { selectedTab = 0 }
-            // Coach coming back takes the Drinks slot (see `showsDrinksTab`).
-            if enabled && selectedTab == 5 { selectedTab = 0 }
-        }
-        .onChangeCompat(of: liftTabEnabled) { enabled in
-            if !enabled && selectedTab == 6 { selectedTab = 0 }
-            if enabled && (selectedTab == 3 || selectedTab == 5) { selectedTab = 0 }
+        // Taking a tab off the bar while STANDING on it (Settings > Tab bar, or switching Coach off) leaves
+        // `selectedTab` pointing at a tag no tab claims any more, which renders as an empty tab rather than
+        // as an error. Send that wearer to Today, and only in that case.
+        .onChangeCompat(of: visibleTabTags) { tags in
+            if !tags.contains(selectedTab) { selectedTab = 0 }
         }
         // #1841: the same "Hide bar when scrolling" preference Android drives its own bar with. Here the
         // system owns the behaviour — iOS 26's tab bar MINIMISES to a pill on scroll down rather than
@@ -259,8 +241,8 @@ struct RootTabView: View {
                     router.requestedDestination = nil
                     break
                 }
-                // Fork extra: with the Lift Log in Coach's slot, Coach opens as a sheet instead.
-                guard showsCoachTab else {
+                // Fork extra: with Coach off the bar (Settings > Tab bar), it opens as a sheet instead.
+                guard onBar(.coach) else {
                     routedPillar = .coach
                     router.requestedDestination = nil
                     break
@@ -268,7 +250,13 @@ struct RootTabView: View {
                 withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 3 }
                 router.requestedDestination = nil
             case .trends:
-                // Trends is a primary tab on iPhone (not a pillar sheet) — switch to it.
+                // Trends is a primary tab on iPhone (not a pillar sheet) — switch to it. Fork extra: off
+                // the bar, it opens as a sheet instead.
+                guard onBar(.trends) else {
+                    routedPillar = .trends
+                    router.requestedDestination = nil
+                    break
+                }
                 withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 1 }
                 router.requestedDestination = nil
             case .activeWorkout:
@@ -473,7 +461,21 @@ struct RootTabView: View {
         }
     }
 
-    private func tab<V: View>(_ view: V, _ title: LocalizedStringKey, _ icon: String,
+    /// The tab for one customisable bar slot.
+    @ViewBuilder
+    private func barTab(_ item: TabBarItem) -> some View {
+        let tag = item.tag
+        switch item {
+        case .trends:   tab(TrendsView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        case .sleep:    tab(SleepView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        // Fork extra: the Lift Log, one tap from anywhere — today's program sits at its top.
+        case .training: tab(LiftLogView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        case .drinks:   tab(DrinksScreen(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        case .coach:    tab(CoachView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        }
+    }
+
+    private func tab<V: View>(_ view: V, _ title: String, _ icon: String,
                               path: Binding<NavigationPath>, scrollSignal: Int) -> some View {
         // Each primary tab gets its OWN NavigationStack so the in-content NavigationLinks (e.g. the Today
         // dashboard card rows) both navigate AND render opaque. An ORPHANED NavigationLink (no
@@ -508,9 +510,11 @@ struct RootTabView: View {
                 moreSection("Insights") {
                     MoreRow("What Moves You", "wand.and.sparkles", .insightsHub)
                     MoreRow("Intelligence", "brain.head.profile", .intelligence)
-                    // K3: Coach promoted to a top-level tab — no longer listed under More, unless the
-                    // fork's Lift Log tab has taken its slot.
-                    if coachEnabled && liftTabEnabled {
+                    // Fork extra: a screen that can sit on the tab bar is listed here while it does not.
+                    if !onBar(.trends) {
+                        MoreRow("Trends", "chart.line.uptrend.xyaxis", .trends)
+                    }
+                    if coachEnabled && !onBar(.coach) {
                         MoreRow("Coach", "sparkles", .coach)
                     }
                     MoreRow("Insights", "lightbulb.fill", .insights)
@@ -518,13 +522,15 @@ struct RootTabView: View {
                     MoreRow("Compare", "rectangle.split.2x1.fill", .compare)
                 }
                 moreSection("Body") {
+                    if !onBar(.sleep) {
+                        MoreRow("Sleep", "bed.double", .sleep)
+                    }
                     MoreRow("Live", "waveform.path.ecg", .live)
                     MoreRow("Workouts", "figure.run", .workouts)
-                    if !liftTabEnabled {
+                    if !onBar(.training) {
                         MoreRow("Lift Log", "dumbbell.fill", .liftLog)
                     }
-                    // Fork extra: Drinks moves here while the Lift Log tab holds the fourth slot.
-                    if liftTabEnabled {
+                    if !onBar(.drinks) {
                         MoreRow("Drinks", "drop.fill", .drinks)
                     }
                     MoreRow("Health", "heart.text.square.fill", .health)
@@ -650,7 +656,7 @@ struct RootTabView: View {
 /// registration in `moreTab`.
 private enum MoreDestination: Hashable {
     case insightsHub, intelligence, coach, insights, explore, compare
-    case drinks
+    case trends, sleep, drinks
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
@@ -663,6 +669,8 @@ private enum MoreDestination: Hashable {
         case .insights:        InsightsView()
         case .explore:         MetricExplorerView()
         case .compare:         CompareView()
+        case .trends:          TrendsView()
+        case .sleep:           SleepView()
         case .drinks:          DrinksScreen()
         case .live:            LiveView()
         case .workouts:        WorkoutsView()

@@ -69,6 +69,7 @@ Laufen im Hintergrund, also auch aus Automationen, mit dem Action-Button, per Si
 
 ### Getränke, Trage-Serie, Training
 - **Tab „Drinks“** unten in der Leiste (solange der Coach aus ist): Wasser-Balken mit Spritzer, +0,25 L / +0,5 L, Koffein mit Rest zur Schlafenszeit, eine scrollbare Leiste mit Espresso, Kaffee, Tee, Mate, Cola, Energydrink und mehr, darunter die volle Koffein-Karte. Dieselbe Karte gibt es auch für Heute („Getränke & Koffein“).
+- **Eigene Tab-Leiste**: unter **Einstellungen → Tab-Leiste** wählst du bis zu 3 Tabs zwischen Heute und Mehr (Trends, Schlaf, Training, Getränke, Coach), in deiner Reihenfolge. Was nicht unten steht, findest du unter Mehr.
 - **Trage-Serie mit Flamme**: eine Karte auf Heute und **einmal am Tag** beim Öffnen groß als Pop-up („12 Tage in Folge 🔥“).
 - **Zonentraining**: im Workout eine Pulszone halten, das Band meldet sich beim Verlassen. Start und Ende auch per Kurzbefehl oder `noop://workout`-Link.
 

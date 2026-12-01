@@ -1155,6 +1155,19 @@ struct SettingsView: View {
                 }
                 #if os(iOS)
                 rowDivider
+                // Fork extra: choose which screens sit on the tab bar between Today and More.
+                NavigationLink {
+                    TabBarSettingsView()
+                } label: {
+                    FormRow(label: "Tab bar") {
+                        Image(systemName: "chevron.right")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.plain)
+                rowDivider
                 // #1841: the same preference Android drives its own bar with, by name and meaning. Here
                 // the SYSTEM owns the behaviour — iOS 26 minimises the tab bar to a pill on scroll rather
                 // than sliding it away — so this asks for the platform's reading of the intent rather

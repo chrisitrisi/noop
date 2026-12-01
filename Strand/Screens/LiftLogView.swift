@@ -50,6 +50,8 @@ struct LiftLogView: View {
     @AppStorage(LiftTodayProgram.pinsKey) private var weekdayPinsRaw = ""
     @AppStorage(LiftForkPrefs.warmupKey) private var warmupSets = true
     @AppStorage(LiftForkPrefs.tabKey) private var liftTab = true
+    @AppStorage(TabBarLayout.storageKey) private var tabBarCSV: String?
+    @AppStorage("noop.coachEnabled") private var coachEnabled = true
 
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
     private var unitSystem: UnitSystem { UnitSystem(rawValue: unitSystemRaw) ?? .metric }
@@ -241,12 +243,12 @@ struct LiftLogView: View {
             }
             #if os(iOS)
             NoopCard {
-                Toggle(isOn: $liftTab) {
+                Toggle(isOn: trainingOnBar) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Training tab")
                             .font(StrandFont.body)
                             .foregroundStyle(StrandPalette.textPrimary)
-                        Text("Shows the Lift Log in the tab bar. Coach and Drinks move to More while it is on.")
+                        Text("Shows the Lift Log in the tab bar. Settings > Tab bar chooses the rest.")
                             .font(StrandFont.footnote)
                             .foregroundStyle(StrandPalette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -257,6 +259,23 @@ struct LiftLogView: View {
             #endif
         }
     }
+
+    #if os(iOS)
+    /// Whether Training sits on the tab bar, through the same `TabBarLayout` value Settings > Tab bar edits.
+    /// Turning it on when the bar is full replaces the last item, since the switch promises the tab.
+    private var trainingOnBar: Binding<Bool> {
+        Binding(
+            get: { TabBarLayout.resolve(csv: tabBarCSV, coachEnabled: coachEnabled, liftTab: liftTab)
+                .contains(.training) },
+            set: { on in
+                var items = TabBarLayout.resolve(csv: tabBarCSV, coachEnabled: coachEnabled, liftTab: liftTab)
+                    .filter { $0 != .training }
+                if on { items = Array(items.prefix(TabBarLayout.maxItems - 1)) + [.training] }
+                tabBarCSV = TabBarLayout.encode(items)
+            }
+        )
+    }
+    #endif
 
     private var emptyState: some View {
         NoopCard {
