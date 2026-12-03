@@ -62,7 +62,7 @@ extension WhoopStore {
                 return AnalysisQueryResult(columns: [], rows: [], truncated: false)
             }
             guard try statements.next() == nil else { throw AnalysisQueryError.multipleStatements }
-            guard statement.isReadOnly else { throw AnalysisQueryError.notReadOnly }
+            guard statement.isReadonly else { throw AnalysisQueryError.notReadOnly }
 
             let bound: [DatabaseValueConvertible?] = arguments.map { value in
                 switch value {
