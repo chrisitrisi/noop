@@ -8,7 +8,7 @@ final class AnalysisQueryTests: XCTestCase {
 
     private func seededStore() async throws -> WhoopStore {
         let store = try await WhoopStore.inMemory()
-        try store.registryWriter.write { db in
+        try await store.registryWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO workout (deviceId, startTs, endTs, sport, source, durationS, avgHr)
                 VALUES ('my-whoop', 1000, 2800, 'Running', 'import', 1800, 142),
