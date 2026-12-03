@@ -106,6 +106,8 @@ struct SettingsView: View {
     /// and `CoachBriefScheduler` (the daily background brief).
     @AppStorage("noop.coachEnabled") private var coachEnabled = true
     @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
+    /// The iPhone tab-bar slots (see `TabBarSlots`), read by `RootTabView`.
+    @AppStorage(TabBarSlots.storageKey) private var tabSlotsCSV = TabBarSlots.defaultCSV
     @AppStorage(ClockFormatPreference.defaultsKey)
     private var clockFormatRaw = ClockFormatPreference.system.rawValue
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
@@ -1166,6 +1168,22 @@ struct SettingsView: View {
                             .labelsHidden()
                             .tint(StrandPalette.accent)
                             .accessibilityLabel("Hide bar when scrolling")
+                    }
+                }
+                // The three tab-bar slots between Today and More. Picking a screen that already sits in
+                // another slot swaps the two, so nothing the wearer placed is silently dropped; whatever
+                // leaves the bar stays reachable from More.
+                ForEach(0..<TabBarSlots.slotCount, id: \.self) { slot in
+                    rowDivider
+                    FormRow(label: "Tab \(slot + 2)") {
+                        Picker("Tab \(slot + 2)", selection: tabSlotBinding(slot)) {
+                            ForEach(TabBarChoice.allCases.filter { $0 != .coach || coachEnabled }) { choice in
+                                Label(choice.title, systemImage: choice.icon).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .tint(StrandPalette.accent)
                     }
                 }
                 #endif
@@ -3414,6 +3432,18 @@ struct StepsCalibrationSheet: View {
         return outF.string(from: d)
     }
 }
+
+#if os(iOS)
+extension SettingsView {
+    /// One tab-bar slot as a picker binding over the CSV the tab shell reads.
+    fileprivate func tabSlotBinding(_ slot: Int) -> Binding<TabBarChoice> {
+        Binding(
+            get: { TabBarSlots.decode(tabSlotsCSV)[slot] },
+            set: { tabSlotsCSV = TabBarSlots.assign($0, toSlot: slot, in: tabSlotsCSV) }
+        )
+    }
+}
+#endif
 
 // MARK: - Two-column form row
 

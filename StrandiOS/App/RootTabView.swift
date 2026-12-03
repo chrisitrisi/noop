@@ -22,6 +22,24 @@ struct RootTabView: View {
     /// attached and would otherwise keep posting AI notifications for a feature the wearer switched off.
     @AppStorage("noop.coachEnabled") private var coachEnabled = true
     @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
+    /// The wearer's choice of screens for the three tab slots between Today and More (Settings → Tab
+    /// bar). Defaults to Trends, Sleep, Coach, the bar as it shipped before the slots were configurable.
+    @AppStorage(TabBarSlots.storageKey) private var tabSlotsCSV = TabBarSlots.defaultCSV
+
+    /// The screen each slot shows right now, nil where the slot renders no tab. Slot `i` is tab tag `i+1`.
+    private var visibleSlots: [TabBarChoice?] {
+        TabBarSlots.visible(TabBarSlots.decode(tabSlotsCSV), coachEnabled: coachEnabled)
+    }
+
+    /// Every tag that currently has a tab, in bar order. Today (0) and More (4) are always present.
+    private var visibleTags: [Int] {
+        [0] + visibleSlots.enumerated().compactMap { $0.element == nil ? nil : $0.offset + 1 } + [4]
+    }
+
+    /// The tag of the tab showing `choice`, or nil when that screen is not in the bar.
+    private func tag(for choice: TabBarChoice) -> Int? {
+        visibleSlots.firstIndex(where: { $0 == choice }).map { $0 + 1 }
+    }
 
     /// The live gym session, owned at the app root — see `LiftSessionController`.
     @EnvironmentObject private var liftSession: LiftSessionController
@@ -114,7 +132,10 @@ struct RootTabView: View {
                 guard selectedTab != 0 else { return }
                 let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
-                let next = min(4, max(0, selectedTab + (dx < 0 ? 1 : -1)))
+                // Step to the neighbouring VISIBLE tab: an empty slot has no tab to land on.
+                let tags = visibleTags
+                guard let here = tags.firstIndex(of: selectedTab) else { return }
+                let next = tags[min(tags.count - 1, max(0, here + (dx < 0 ? 1 : -1)))]
                 if next != selectedTab {
                     withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = next }
                 }
@@ -127,25 +148,30 @@ struct RootTabView: View {
         // the corresponding system material and safe-area behaviour from the same TabView.
         TabView(selection: nativeTabSelection) {
             tab(todayTabRoot, "Today", "square.grid.2x2", path: $tabPaths[0], scrollSignal: scrollTop[0]).tag(0)
-            tab(TrendsView(), "Trends", "chart.line.uptrend.xyaxis", path: $tabPaths[1], scrollSignal: scrollTop[1]).tag(1)
-            tab(SleepView(), "Sleep", "bed.double", path: $tabPaths[2], scrollSignal: scrollTop[2]).tag(2)
-            // K3: Coach promoted to a top-level tab (was behind the More list). The sparkles icon
-            // matches the More-tab row and the macOS sidebar entry.
-            // Conditional on the master switch. The tags stay LITERAL rather than being renumbered when
-            // Coach is absent: `tabPaths` and `scrollTop` are indexed by tag, and More stays tag 4 in both
-            // shapes, so a wearer's More tab keeps its identity, its navigation path and its scroll
-            // position across a flip instead of inheriting Coach's.
-            if coachEnabled {
-                tab(CoachView(), "Coach", "sparkles", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
+            // The three wearer-chosen slots (Settings → Tab bar). The tags stay LITERAL (slot i is tag
+            // i+1) rather than being renumbered when a slot is empty: `tabPaths` and `scrollTop` are
+            // indexed by tag, and More stays tag 4 in every shape, so the More tab keeps its identity, its
+            // navigation path and its scroll position across a change instead of inheriting a slot's.
+            // Coach still follows the AI Coach master switch: with the AI off its slot renders no tab.
+            if let choice = visibleSlots[0] {
+                tab(slotRoot(choice), choice.title, choice.icon, path: $tabPaths[1], scrollSignal: scrollTop[1]).tag(1)
+            }
+            if let choice = visibleSlots[1] {
+                tab(slotRoot(choice), choice.title, choice.icon, path: $tabPaths[2], scrollSignal: scrollTop[2]).tag(2)
+            }
+            if let choice = visibleSlots[2] {
+                tab(slotRoot(choice), choice.title, choice.icon, path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
             }
             moreTab(path: $tabPaths[4], scrollSignal: scrollTop[4]).tag(4)
         }
         .tint(StrandPalette.accent)
-        // Switching Coach off while STANDING on it leaves `selectedTab` pointing at a tag no tab claims
-        // any more, which renders as an empty tab rather than as an error. Send that wearer to Today, and
-        // only in that case, so a flip made from anywhere else does not move them.
-        .onChangeCompat(of: coachEnabled) { enabled in
-            if !enabled && selectedTab == 3 { selectedTab = 0 }
+        // A slot changing under the wearer (a new choice in Settings, or Coach switched off while standing
+        // on it) can leave `selectedTab` pointing at a tag no tab claims any more, which renders as an
+        // empty tab rather than as an error. Send that wearer to Today, and only in that case. A changed
+        // slot also drops its old navigation stack, which belonged to the screen that left.
+        .onChangeCompat(of: visibleSlots.map { $0?.rawValue ?? "" }) { _ in
+            for i in 1...3 { tabPaths[i] = NavigationPath() }
+            if !visibleTags.contains(selectedTab) { selectedTab = 0 }
         }
         // #1841: the same "Hide bar when scrolling" preference Android drives its own bar with. Here the
         // system owns the behaviour — iOS 26's tab bar MINIMISES to a pill on scroll down rather than
@@ -223,11 +249,22 @@ struct RootTabView: View {
                     router.requestedDestination = nil
                     break
                 }
-                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 3 }
+                // Coach may have been moved out of the tab bar (Settings → Tab bar); then it opens as a
+                // sheet, the same way the other routed screens do.
+                if let coachTag = tag(for: .coach) {
+                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = coachTag }
+                } else {
+                    routedPillar = .coach
+                }
                 router.requestedDestination = nil
             case .trends:
-                // Trends is a primary tab on iPhone (not a pillar sheet) — switch to it.
-                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 1 }
+                // Trends is a primary tab on iPhone by default: switch to it, or open it as a sheet when
+                // the wearer has taken it out of the tab bar.
+                if let trendsTag = tag(for: .trends) {
+                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = trendsTag }
+                } else {
+                    routedPillar = .trends
+                }
                 router.requestedDestination = nil
             case .activeWorkout:
                 // The Today active-workout indicator opens Live through the quick-action Live sheet; once
@@ -431,6 +468,26 @@ struct RootTabView: View {
         }
     }
 
+    /// The root screen of a configurable tab slot.
+    @ViewBuilder
+    private func slotRoot(_ choice: TabBarChoice) -> some View {
+        switch choice {
+        case .none: EmptyView()
+        case .trends: TrendsView()
+        case .sleep: SleepView()
+        case .coach: CoachView()
+        case .analysis: AnalysisView()
+        case .workouts: WorkoutsView()
+        case .hydration: HydrationView()
+        case .live: LiveView()
+        case .health: HealthView()
+        case .stress: StressView()
+        case .liftLog: LiftLogView()
+        case .breathe: BreathingView()
+        case .explore: MetricExplorerView()
+        }
+    }
+
     private func tab<V: View>(_ view: V, _ title: LocalizedStringKey, _ icon: String,
                               path: Binding<NavigationPath>, scrollSignal: Int) -> some View {
         // Each primary tab gets its OWN NavigationStack so the in-content NavigationLinks (e.g. the Today
@@ -466,10 +523,21 @@ struct RootTabView: View {
                 moreSection("Insights") {
                     MoreRow("What Moves You", "wand.and.sparkles", .insightsHub)
                     MoreRow("Intelligence", "brain.head.profile", .intelligence)
-                    // K3: Coach promoted to a top-level tab — no longer listed under More.
+                    // The default tab screens (Trends, Sleep, Coach) are listed here only while the wearer
+                    // has taken them out of the tab bar, so each stays reachable without being listed twice.
+                    if tag(for: .trends) == nil {
+                        MoreRow("Trends", "chart.line.uptrend.xyaxis", .trends)
+                    }
+                    if tag(for: .sleep) == nil {
+                        MoreRow("Sleep", "bed.double", .sleep)
+                    }
+                    if coachEnabled && tag(for: .coach) == nil {
+                        MoreRow("Coach", "sparkles", .coach)
+                    }
                     MoreRow("Insights", "lightbulb.fill", .insights)
                     MoreRow("Explore", "square.grid.2x2.fill", .explore)
                     MoreRow("Compare", "rectangle.split.2x1.fill", .compare)
+                    MoreRow("Analysis", "function", .analysis)
                 }
                 moreSection("Body") {
                     MoreRow("Live", "waveform.path.ecg", .live)
@@ -531,6 +599,9 @@ struct RootTabView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbarBackground(.hidden, for: .navigationBar)
             }
+            // Trends and Sleep can now live behind this index (when taken out of the tab bar), and their
+            // cards push `TabRoute` values, so this stack registers those routes too, once (#38).
+            .tabRouteDestinations()
         }
         // Scroll the More index to the top on an at-root re-tap (#198 follow-up); read by its ScreenScaffold.
         .environment(\.scrollToTopSignal, scrollSignal)
@@ -597,7 +668,7 @@ struct RootTabView: View {
 /// per-screen chrome the old inline links applied lives at the single `navigationDestination(for:)`
 /// registration in `moreTab`.
 private enum MoreDestination: Hashable {
-    case insightsHub, intelligence, coach, insights, explore, compare
+    case insightsHub, intelligence, coach, insights, explore, compare, analysis, trends, sleep
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
@@ -610,6 +681,9 @@ private enum MoreDestination: Hashable {
         case .insights:        InsightsView()
         case .explore:         MetricExplorerView()
         case .compare:         CompareView()
+        case .analysis:        AnalysisView()
+        case .trends:          TrendsView()
+        case .sleep:           SleepView()
         case .live:            LiveView()
         case .workouts:        WorkoutsView()
         case .liftLog:         LiftLogView()

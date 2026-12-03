@@ -262,6 +262,29 @@ final class Repository: ObservableObject {
         return true
     }
 
+    /// What the Analysis screen's script runtime needs: the open store (for its read-only `sql()` bridge)
+    /// plus the SAME source-id unions the dashboard reads, so a script's `daily()` / `workouts()` /
+    /// `sleeps()` helpers see the rows the app shows rather than whichever single id a hand-written query
+    /// happens to name. nil until the store has opened.
+    struct AnalysisSources: Sendable {
+        let store: WhoopStore
+        let rawIds: [String]
+        let importedIds: [String]
+        let computedIds: [String]
+        let workoutIds: [String]
+        let sleepIds: [String]
+    }
+
+    func analysisSources() -> AnalysisSources? {
+        guard let store else { return nil }
+        return AnalysisSources(store: store,
+                               rawIds: rawPhysiologyReadIds(store: store),
+                               importedIds: importedReadIds,
+                               computedIds: computedReadIds,
+                               workoutIds: Self.workoutNamespaces(rawIds: rawPhysiologyReadIds(store: store)),
+                               sleepIds: sleepOwnerIds)
+    }
+
     #if DEBUG
     /// Inject a pre-opened store so unit tests can exercise the read facades (e.g. `timelineSeries`)
     /// against an in-memory `WhoopStore` without touching the on-disk path. DEBUG-only test seam.

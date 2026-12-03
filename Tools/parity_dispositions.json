@@ -436,6 +436,54 @@
       "identity_sha256": "6aa52285ae46cf0ae75a690feee01765f9401825b6c9845c146163fdf5b2bb3e",
       "platform": "swift",
       "rationale": "A LOCAL binding inside the private v16 ECG decoder (#2847), not a static constant. The ledger's Swift rule treats any four-space `let` in a file-scope function as a candidate `static let`, which is how it finds file-scope constants without parsing, so a local in a top-level `private func` lands in the inventory. The Kotlin twin's equivalent is a local `val` in its own decodeWhoop5HistoricalV16, which the Kotlin rule never inventories because it matches `const val` only, and a Set-valued or object-valued local cannot be `const` in Kotlin at all. There is nothing to pair and nothing to change in either decoder."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift",
+      "identity_sha256": "8f96eca4ea915b397b5843d80611d90aeb96e88e15e1c183c2ba1a65f97f9075",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift::analysisMaxRows",
+      "identity_sha256": "a172c8cb684bffdbc6701ed642dc326af69ca0f2653250d18a75aa24a0babbb5",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift::analysisQuery/3#1",
+      "identity_sha256": "670ea4a97aa4f59d0c0b65e8bba64e7e38eaf15e2d8e0313b5f8993ab8dbf702",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift::analysisValue/1#1",
+      "identity_sha256": "e88dd0823c63a97590d9bd301f76a9f59a8e97ebb3b30d188a7e8153630cfef4",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift::runAnalysisQuery/4#1",
+      "identity_sha256": "50d71c7472450344614ea22186aa7e8d5d6513b0a4e2d24d40bf2c911cfc57d5",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-property",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/AnalysisQuery.swift::errorDescription@property#1",
+      "identity_sha256": "4ab89446e6550bf334fd69dc300b75a2d8558454393c99b1ec727fb5917c5bcd",
+      "platform": "swift",
+      "rationale": "Read-only SQL bridge for the Apple-only Analysis screen (JavaScriptCore script runner); Android has no Analysis screen yet, so there is nothing for a Kotlin twin to serve until that screen is ported."
     }
   ]
 }
