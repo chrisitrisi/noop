@@ -20,6 +20,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "12.5.0",
+          "buildVersion": "447",
+          "date": "2026-12-04",
+          "localizedDescription": "• Analysis screen for user scripts, selectable as a tab (#3)",
+          "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.5.0/NOOP-ios-unsigned-v12.5.0.ipa",
+          "size": 22355925,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.4.1",
           "buildVersion": "446",
           "date": "2026-12-01",
@@ -1519,12 +1528,12 @@
           "NSMotionUsageDescription": "NOOP reads your iPhone's step count for a walking or running workout to show steps in the activity summary. It stays on your device. Nothing leaves it."
         }
       },
-      "version": "12.4.1",
-      "buildVersion": "446",
-      "versionDate": "2026-12-01",
-      "versionDescription": "Eigene Tab-Leiste: Unter Einstellungen → Tab-Leiste bis zu 3 Tabs zwischen Heute und Mehr wählen (Trends, Schlaf, Training, Getränke, Coach), in deiner Reihenfolge. Alles andere findest du unter Mehr.",
-      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.4.1/NOOP-ios-unsigned-v12.4.1.ipa",
-      "size": 22270059,
+      "version": "12.5.0",
+      "buildVersion": "447",
+      "versionDate": "2026-12-04",
+      "versionDescription": "• Analysis screen for user scripts, selectable as a tab (#3)",
+      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.5.0/NOOP-ios-unsigned-v12.5.0.ipa",
+      "size": 22355925,
       "minOSVersion": "17.0"
     }
   ],
