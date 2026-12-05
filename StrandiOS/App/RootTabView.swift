@@ -57,12 +57,12 @@ struct RootTabView: View {
     /// root view alive, so an at-root re-tap keeps scroll position and never re-runs `.task`
     /// (#198; the #197 resetID/`.id()` rebuild reset both). Requires the tab roots' first-hop
     /// links to push `TabRoute`/`MoreDestination` VALUES — closure-destination links bypass the path.
-    @State private var tabPaths: [NavigationPath] = Array(repeating: NavigationPath(), count: 8)
+    @State private var tabPaths: [NavigationPath] = Array(repeating: NavigationPath(), count: 9)
     /// One scroll-to-top token per tab. Bumped when the user re-taps the active tab while it's ALREADY
     /// at its root — the other half of the iOS convention #197/#198 left unserved (an at-root re-tap was
     /// a no-op). Threaded into each tab's root via `\.scrollToTopSignal`; ScreenScaffold / LiquidTodayView
     /// scroll to their top anchor when their tab's token changes.
-    @State private var scrollTop: [Int] = Array(repeating: 0, count: 8)
+    @State private var scrollTop: [Int] = Array(repeating: 0, count: 9)
 
     /// The customisable middle of the bar, left to right (fork extra).
     private var barItems: [TabBarItem] {
@@ -473,6 +473,7 @@ struct RootTabView: View {
         case .drinks:   tab(DrinksScreen(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
         case .coach:    tab(CoachView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
         case .analysis: tab(AnalysisView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
+        case .diary:    tab(DiaryView(), item.title, item.icon, path: $tabPaths[tag], scrollSignal: scrollTop[tag])
         }
     }
 
@@ -539,6 +540,10 @@ struct RootTabView: View {
                     }
                     MoreRow("Health", "heart.text.square.fill", .health)
                     MoreRow("Lab Book", "books.vertical.fill", .labBook)
+                    // Fork extra: the free-text diary, listed here while it is not on the tab bar.
+                    if !onBar(.diary) {
+                        MoreRow("Diary", "book.closed", .diary)
+                    }
                     MoreRow("Stress", "bolt.heart.fill", .stress)
                     MoreRow("Breathe", "wind", .breathe)
                     MoreRow("Intervals", "timer", .intervals)
@@ -660,7 +665,7 @@ struct RootTabView: View {
 /// registration in `moreTab`.
 private enum MoreDestination: Hashable {
     case insightsHub, intelligence, coach, insights, explore, compare
-    case trends, sleep, drinks, analysis
+    case trends, sleep, drinks, analysis, diary
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
@@ -677,6 +682,7 @@ private enum MoreDestination: Hashable {
         case .sleep:           SleepView()
         case .drinks:          DrinksScreen()
         case .analysis:        AnalysisView()
+        case .diary:           DiaryView()
         case .live:            LiveView()
         case .workouts:        WorkoutsView()
         case .liftLog:         LiftLogView()
