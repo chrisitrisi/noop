@@ -19,6 +19,7 @@ import WhoopProtocol
 
 struct LiquidTodayView: View {
     @AppStorage(DayCycleMode.storageKey) private var dayCycleModeRaw = DayCycleMode.sleepOnset.rawValue
+    @AppStorage(PuffinExperiment.manualSyncKey) private var manualSyncEnabled = false
     private var dayCycleMode: DayCycleMode { DayCycleMode.persisted(dayCycleModeRaw) }
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var router: NavRouter
@@ -544,7 +545,10 @@ struct LiquidTodayView: View {
         // rest of the gesture, since that branch is the only thing that clears it — a worse failure than
         // the silent one being fixed. Not arming also withholds the haptic, which is the honest signal
         // that the gesture is unavailable rather than unresponsive.
-        if pullY >= pullThreshold, !refreshArmed, ble.state.historyReady {
+        // Manual sync mode (fork): with no link up, the pull itself connects, syncs and lets go again.
+        let pullCanSync = ble.state.historyReady
+            || (manualSyncEnabled && !ble.state.connected && !ble.state.backfilling)
+        if pullY >= pullThreshold, !refreshArmed, pullCanSync {
             refreshArmed = true
             pullHaptic &+= 1
         }

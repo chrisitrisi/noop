@@ -194,6 +194,13 @@ enum PuffinExperiment {
     static let lowRefreshKey = "noopLowRefresh"
     static var lowRefreshEnabled: Bool { UserDefaults.standard.bool(forKey: lowRefreshKey) }
 
+    /// "Manual sync" (fork): NOOP lets go of the strap between syncs instead of holding the Bluetooth link
+    /// open all day. The strap keeps recording to its own flash; tapping Sync (or the "Sync Strap" shortcut,
+    /// or opening a Live screen) connects, drains the banked history, and disconnects again. Independent of
+    /// the Power-saving master. Default off. Apple-only for now (no Android twin yet).
+    static let manualSyncKey = "noopManualSync"
+    static var manualSyncEnabled: Bool { UserDefaults.standard.bool(forKey: manualSyncKey) }
+
     /// Battery-% threshold for power saving (10–30). Default 20 (0 in the store means "unset" → 20).
     static let powerSavingBatteryPctKey = "noopPowerSavingBatteryPct"
     static var powerSavingBatteryPct: Int {

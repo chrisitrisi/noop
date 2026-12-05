@@ -138,7 +138,12 @@ private struct SyncStatusSection: View {
     ///
     /// `historyReady`, not `bonded` alone: the live-HR path sets `bonded` for a 5/MG that has never
     /// completed a handshake, so this enabled itself and beginBackfill then declined it silently.
-    private var canSync: Bool { live.connected && live.bonded && live.historyReady && !live.backfilling }
+    /// Manual sync mode (fork): with no link up, the button itself connects, syncs and lets go again.
+    @AppStorage(PuffinExperiment.manualSyncKey) private var manualSyncEnabled = false
+    private var canSync: Bool {
+        if manualSyncEnabled && !live.connected { return !live.backfilling }
+        return live.connected && live.bonded && live.historyReady && !live.backfilling
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
@@ -200,6 +205,9 @@ private struct SyncStatusSection: View {
     private var helperText: String {
         if live.backfilling {
             return String(localized: "Pulling your strap's stored history. This drains oldest-first; a deep backlog now continues automatically across passes instead of waiting between syncs.")
+        }
+        if !live.connected && manualSyncEnabled {
+            return String(localized: "Manual sync is on: tapping Sync now connects to your strap, pulls everything it recorded, and disconnects again.")
         }
         if !live.connected {
             return String(localized: "Connect your strap to sync its stored history. Until then, only imported data shows here.")

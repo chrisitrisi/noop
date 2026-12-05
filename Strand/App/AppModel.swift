@@ -559,6 +559,8 @@ final class AppModel: ObservableObject {
         // HRV pause is battery-%-aware like the offload lever — pass the same threshold.
         ble.setPauseCaptureOnPowerSave(on && PuffinExperiment.pauseHrvOnPowerSaveEnabled,
                                        thresholdPct: PuffinExperiment.powerSavingBatteryPct)
+        // Manual sync is its own switch on the same screen, independent of the Power-saving master.
+        ble.setManualSyncMode(PuffinExperiment.manualSyncEnabled)
     }
     /// #2117: resolve what this device has banked versus what its unit policy can score, and hand the
     /// facts to `LiveState` so every Test Centre export carries the universal `rrTransport` line.
