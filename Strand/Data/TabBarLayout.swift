@@ -6,7 +6,7 @@ import Foundation
 /// `tag` is the TabView tag `RootTabView` has always used for that screen; the tags stay literal so a
 /// tab keeps its navigation path and scroll position (indexed by tag) when the bar is rearranged.
 enum TabBarItem: String, CaseIterable, Identifiable {
-    case trends, sleep, training, drinks, coach, analysis
+    case trends, sleep, training, drinks, coach, analysis, diary
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum TabBarItem: String, CaseIterable, Identifiable {
         case .drinks:   5
         case .training: 6
         case .analysis: 7
+        case .diary:    8
         }
     }
 
@@ -30,6 +31,7 @@ enum TabBarItem: String, CaseIterable, Identifiable {
         case .drinks:   String(localized: "Drinks")
         case .coach:    String(localized: "Coach")
         case .analysis: String(localized: "Analysis")
+        case .diary:    String(localized: "Diary")
         }
     }
 
@@ -41,6 +43,7 @@ enum TabBarItem: String, CaseIterable, Identifiable {
         case .drinks:   "drop.fill"
         case .coach:    "sparkles"
         case .analysis: "function"
+        case .diary:    "book.closed"
         }
     }
 }
