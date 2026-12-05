@@ -2677,6 +2677,9 @@ final class Repository: ObservableObject {
     static let journalDeviceId = "noop-journal"
 
     /// Logged behaviours (imported WHOOP journal ∪ native noop-journal) for correlation insights.
+    /// Fork extra: the diary's feeling tags join as behaviours of their own ("Felt anxious (diary)"), see
+    /// `DiaryStore.insightRows`. Their questions never collide with a journal question, so the merge
+    /// cannot let one overwrite the other.
     func journalEntries(days: Int = 4000) async -> [JournalEntry] {
         guard let store = await ensureStore() else { return [] }
         let now = Date()
@@ -2686,7 +2689,9 @@ final class Repository: ObservableObject {
         for id in importedReadIds { imported += (try? await store.journalEntries(deviceId: id, from: from, to: to)) ?? [] }
         let native = (try? await store.journalEntries(deviceId: Self.journalDeviceId,
                                                       from: from, to: to)) ?? []
-        return Self.mergeJournal(imported: imported, native: native)
+        let diary = (try? await store.journalEntries(deviceId: DiaryStore.deviceId,
+                                                     from: from, to: to)) ?? []
+        return Self.mergeJournal(imported: imported, native: native + DiaryStore.insightRows(from: diary))
     }
 
     /// Imported journal rows only (used by the logging card to adopt the export's exact question

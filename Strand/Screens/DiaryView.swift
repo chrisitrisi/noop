@@ -13,9 +13,12 @@ struct DiaryView: View {
     @State private var moods: [String: Int] = [:]
     /// The local day the editor is writing for. Today unless an earlier entry was opened for editing.
     @State private var day = Repository.localDayKey(Date())
-    @State private var draft = ""
-    /// The stored text of `day`, so Save only lights up for a real change.
-    @State private var stored = ""
+    @State private var draft = DiaryEntry(day: Repository.localDayKey(Date()))
+    /// The stored state of `day`, so Save only lights up for a real change.
+    @State private var stored = DiaryEntry(day: Repository.localDayKey(Date()))
+    @State private var reminderOn = DiaryReminder.isEnabled
+    @State private var reminderTime = DiaryView.time(fromMinute: DiaryReminder.minuteOfDay)
+    @State private var showReminderDenied = false
 
     private var today: String { Repository.localDayKey(Date()) }
 
@@ -24,6 +27,7 @@ struct DiaryView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                 editorCard
                 if !history.isEmpty { historySection }
+                reminderCard
                 Text("Self-tracking, not a clinical assessment. If low mood persists, talk to a professional. You deserve support.")
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
@@ -31,6 +35,9 @@ struct DiaryView: View {
             }
         }
         .task(id: repo.refreshSeq) { await load() }
+        .alert("Notifications are off for NOOP. Turn them on in Settings.", isPresented: $showReminderDenied) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     /// Entries other than the one open in the editor.
@@ -53,7 +60,7 @@ struct DiaryView: View {
                 }
                 moodRow
                 ZStack(alignment: .topLeading) {
-                    if draft.isEmpty {
+                    if draft.text.isEmpty {
                         Text("What's on your mind?")
                             .font(StrandFont.body)
                             .foregroundStyle(StrandPalette.textTertiary)
@@ -61,7 +68,7 @@ struct DiaryView: View {
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
                     }
-                    TextEditor(text: $draft)
+                    TextEditor(text: $draft.text)
                         .font(StrandFont.body)
                         .foregroundStyle(StrandPalette.textPrimary)
                         .scrollContentBackground(.hidden)
@@ -71,6 +78,16 @@ struct DiaryView: View {
                 .padding(NoopMetrics.cardPadding / 2)
                 .background(RoundedRectangle(cornerRadius: NoopMetrics.cardRadius / 2)
                     .fill(StrandPalette.surfaceInset))
+                Text("How do you feel?").strandOverline()
+                tagGrid
+                TextField("What are you grateful for today?", text: $draft.gratitude, axis: .vertical)
+                    .font(StrandFont.body)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(1...4)
+                    .textFieldStyle(.plain)
+                    .padding(NoopMetrics.cardPadding / 2)
+                    .background(RoundedRectangle(cornerRadius: NoopMetrics.cardRadius / 2)
+                        .fill(StrandPalette.surfaceInset))
                 HStack {
                     bodyChips(day)
                     Spacer()
@@ -85,8 +102,36 @@ struct DiaryView: View {
         }
     }
 
-    private var canSave: Bool {
-        (DiaryStore.normalized(draft) ?? "") != stored
+    private var canSave: Bool { Self.cleaned(draft) != stored }
+
+    /// The entry as it would be stored (trimmed text), for comparing against `stored`.
+    private static func cleaned(_ e: DiaryEntry) -> DiaryEntry {
+        DiaryEntry(day: e.day, text: DiaryStore.normalized(e.text) ?? "",
+                   gratitude: DiaryStore.normalized(e.gratitude) ?? "", tags: e.tags)
+    }
+
+    private var tagGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
+            ForEach(DiaryTag.allCases) { tag in
+                let selected = draft.tags.contains(tag)
+                Button {
+                    if selected { draft.tags.remove(tag) } else { draft.tags.insert(tag) }
+                } label: {
+                    Text(verbatim: tag.title)
+                        .font(StrandFont.caption)
+                        .foregroundStyle(selected ? StrandPalette.textPrimary : StrandPalette.textSecondary)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(Capsule().fill(
+                            selected ? StrandPalette.restColor.opacity(0.16) : StrandPalette.surfaceInset))
+                        .overlay(Capsule().strokeBorder(
+                            selected ? StrandPalette.restBright : StrandPalette.hairline,
+                            lineWidth: selected ? 1.5 : 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 
     private var moodRow: some View {
@@ -131,11 +176,25 @@ struct DiaryView: View {
                                 .font(StrandFont.caption)
                                 .foregroundStyle(StrandPalette.restBright)
                         }
-                        Text(verbatim: entry.text)
-                            .font(StrandFont.body)
-                            .foregroundStyle(StrandPalette.textPrimary)
-                            .lineLimit(8)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if !entry.text.isEmpty {
+                            Text(verbatim: entry.text)
+                                .font(StrandFont.body)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                                .lineLimit(8)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !entry.gratitude.isEmpty {
+                            Text(verbatim: "🙏 " + entry.gratitude)
+                                .font(StrandFont.subhead)
+                                .foregroundStyle(StrandPalette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !entry.tags.isEmpty {
+                            Text(verbatim: DiaryTag.allCases.filter { entry.tags.contains($0) }.map(\.title)
+                                .joined(separator: " · "))
+                                .font(StrandFont.caption)
+                                .foregroundStyle(StrandPalette.restBright)
+                        }
                         bodyChips(entry.day)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -182,25 +241,75 @@ struct DiaryView: View {
         let moodRows = await repo.moodSeries()
         entries = loaded
         moods = Dictionary(moodRows.map { ($0.day, Int($0.value.rounded())) }, uniquingKeysWith: { _, last in last })
-        let current = loaded.first(where: { $0.day == day })?.text ?? ""
+        let current = loaded.first(where: { $0.day == day }) ?? DiaryEntry(day: day)
         // Keep unsaved typing across a background data refresh.
-        if draft == stored { draft = current }
+        if Self.cleaned(draft) == stored { draft = current }
         stored = current
+        DiaryReminder.reschedule(writtenDays: Set(loaded.map(\.day)))
     }
 
     private func open(_ newDay: String) {
         day = newDay
-        stored = entries.first(where: { $0.day == newDay })?.text ?? ""
+        stored = entries.first(where: { $0.day == newDay }) ?? DiaryEntry(day: newDay)
         draft = stored
     }
 
     private func save() {
-        let text = draft
-        let target = day
+        let entry = draft
         Task {
-            await repo.saveDiary(day: target, text: text)
+            await repo.saveDiary(entry)
             await load()
         }
+    }
+
+    // MARK: - Reminder
+
+    private var reminderCard: some View {
+        NoopCard {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                Toggle(isOn: $reminderOn) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Evening reminder")
+                            .font(StrandFont.headline)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("A gentle nudge in the evening, only on days you have not written yet.")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                .onChangeCompat(of: reminderOn) { on in
+                    guard on != DiaryReminder.isEnabled else { return }
+                    DiaryReminder.setEnabled(on, writtenDays: writtenDays) { ok in
+                        if !ok {
+                            reminderOn = false
+                            showReminderDenied = true
+                        }
+                    }
+                }
+                if reminderOn {
+                    DatePicker("Time", selection: $reminderTime, displayedComponents: .hourAndMinute)
+                        .font(StrandFont.body)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .onChangeCompat(of: reminderTime) { t in
+                            DiaryReminder.setMinuteOfDay(Self.minute(of: t), writtenDays: writtenDays)
+                        }
+                }
+            }
+        }
+    }
+
+    private var writtenDays: Set<String> { Set(entries.map(\.day)) }
+
+    static func time(fromMinute minute: Int) -> Date {
+        Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: Date()) ?? Date()
+    }
+
+    static func minute(of date: Date) -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
     }
 
     private func pickMood(_ value: Int) {
