@@ -19,6 +19,7 @@ struct PowerSavingView: View {
     /// Stored INVERTED so the default (absent = false) reads as "HRV pause on". The toggle shows `!this`.
     @AppStorage(PuffinExperiment.pauseHrvDisabledKey) private var pauseHrvDisabled = false
     @AppStorage(PuffinExperiment.lowRefreshKey) private var lowRefreshEnabled = false
+    @AppStorage(PuffinExperiment.manualSyncKey) private var manualSyncEnabled = false
 
     var body: some View {
         ScreenScaffold(title: "Power saving",
@@ -98,6 +99,37 @@ struct PowerSavingView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                }
+
+                manualSyncCard
+            }
+        }
+    }
+
+    /// Manual sync (fork): stop holding the strap link open between syncs. Independent of the master above,
+    /// because it saves the PHONE's battery at any strap charge rather than easing a low strap.
+    private var manualSyncCard: some View {
+        NoopCard {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Manual sync").strandOverline()
+                Toggle(isOn: $manualSyncEnabled) {
+                    Text("Only connect when I sync")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                .onChangeCompat(of: manualSyncEnabled) { _ in model.applyPowerSaving() }
+                Text("NOOP stops staying connected to your strap all day. The strap keeps recording on its own and holds the data until you tap Sync now (or pull to sync, or run the Sync Strap shortcut) — NOOP then connects, pulls everything, and disconnects again. Saves your phone's battery.")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if manualSyncEnabled {
+                    rowDivider
+                    Text("While disconnected there is no live heart rate, stress nudge or inactivity buzz. Opening a Live screen connects for as long as it is open. Sync at least every few days — the strap's memory is limited, and if it does not hand over history (Sync shows no new data), turn this off.")
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

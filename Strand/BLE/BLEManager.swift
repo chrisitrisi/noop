@@ -1193,6 +1193,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// strap, so the BLE safety contract is unaffected. Twin of `OuraLiveSource.issueStandingConnect`.
     private func issueStandingConnect(whilePausedForBondLoop: Bool = false) {
         guard whoopConnectAllowed("standing-connect") else { return }
+        guard manualSyncAllowsSystemConnect("standing-connect") else { return }
         guard !intentionalDisconnect else { return }
         // #1539: the bond-loop pause suppresses this by default, but the paused paths deliberately opt in —
         // a parked, timeout-free connect is what lets that pause end without the user.
@@ -1614,6 +1615,13 @@ public final class BLEManager: NSObject, ObservableObject {
     /// silently un-pause the give-up and re-run the full refusal hammer, forever, one burst per event
     /// (#78 hole-2; Android's onBluetoothRadioOn always had the correct one-attempt-latched shape).
     public func connect(model: WhoopModel = .persisted) {
+        // Manual sync mode: every user-initiated connect is a session that may reconnect after a drop
+        // until NOOP lets go again.
+        if manualSyncMode {
+            manualSessionActive = true
+            manualReleaseWork?.cancel()
+            manualReleaseWork = nil
+        }
         // #747/#750: re-arm on the user's explicit retry: clear the give-up streak + pause so this fresh
         // attempt isn't immediately re-paused and the auto-reconnect works again if it bonds.
         if autoReconnectPausedForBondLoop {
@@ -1648,6 +1656,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // on its own. Gating the shared core instead would have made the Connect button silently dead
         // while the Devices screen showed a "Reconnecting…" toast.
         guard whoopConnectAllowed("connect-from-system") else { return }
+        guard manualSyncAllowsSystemConnect("connect-from-system") else { return }
         connectCore(model: model)
     }
 
@@ -1771,6 +1780,9 @@ public final class BLEManager: NSObject, ObservableObject {
 
     public func disconnect() {
         intentionalDisconnect = true
+        manualSessionActive = false
+        manualReleaseWork?.cancel()
+        manualReleaseWork = nil
         cancelScanFallback()
         // A user-initiated teardown is a clean slate: clear any #80 marginal-radio fallback so the next
         // (manual) reconnect attempts the full R10/R11 stream again rather than inheriting old suspicion.
@@ -2738,6 +2750,7 @@ public final class BLEManager: NSObject, ObservableObject {
         backfillTimeout?.cancel()
         backfillTimeout = nil
         backfillFrameQueue.removeAll()
+        scheduleManualSyncRelease(reason: "offload ended: \(reason)")
         log("Backfill: session ended — reason=\(reason)"
             + BLEManager.sessionEndedOutcome(reason: reason,
                                              bankedRows: (backfiller?.sessionRowsPersisted ?? 0) > 0))
@@ -3293,6 +3306,11 @@ public final class BLEManager: NSObject, ObservableObject {
     /// on disappear so it does not permanently compete with historical offload.
     public func startRealtime() {
         screenWantsRealtime = true
+        // Manual sync mode: a Live screen needs the link, so bring it up for as long as the screen is open.
+        if manualSyncMode && !state.connected {
+            log("Manual sync: connecting for the Live screen.")
+            connect()
+        }
         state.liveFeedActive = true   // drives the menu-bar Start/Stop label off the real intent
         // The user explicitly (re-)asked for the full stream by opening Live / tapping Start HR — give the
         // heavy R10/R11 burst another chance even if a prior marginal-radio fallback had tripped. If the
@@ -3318,6 +3336,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // what continuous capture keeps; the reconciler decides whether to disarm that.
         send(.sendR10R11Realtime, payload: [0x00])
         reconcileRealtime()
+        scheduleManualSyncRelease(reason: "Live screen closed")
     }
 
     /// The "Continuous HRV capture" preference flipped: hold the realtime stream open with no Live screen
@@ -4999,6 +5018,10 @@ public final class BLEManager: NSObject, ObservableObject {
     /// sync is already running). The caller (Health screen) only enables the control while connected, so
     /// a tap is meaningful; this guard is the belt-and-braces. Mirrors the Android `WhoopBleClient.syncNow`.
     public func syncNow() {
+        if manualSyncMode && !state.connected {
+            beginManualSyncSession(reason: "Sync now")
+            return
+        }
         guard state.connected, state.bonded else {
             log("Sync now: no strap connected — ignored.")
             return
@@ -5034,6 +5057,8 @@ public final class BLEManager: NSObject, ObservableObject {
     public func armPendingManualSync() {
         pendingManualSyncRequestedAt = Date()
         log("Sync now: requested before the strap link was ready — will run once the connect handshake settles.")
+        // Manual sync mode holds system reconnects off, so nothing else would bring the link up.
+        if manualSyncMode && !state.connected { beginManualSyncSession(reason: "Sync Strap shortcut") }
     }
 
     /// Which trigger the on-connect kick should use. Pure so the TTL rule is unit-testable: a pending
@@ -5051,6 +5076,100 @@ public final class BLEManager: NSObject, ObservableObject {
         pendingManualSyncRequestedAt = nil
         if trigger == .manual { log("Sync now: running the sync requested before the link was ready.") }
         requestSync(trigger)
+        // Manual sync mode: if this connect kicked no offload (rate-limited / nothing to do), the link
+        // would otherwise just sit open. The release re-checks every condition when it fires.
+        scheduleManualSyncRelease(reason: "connect handshake settled")
+    }
+
+    // MARK: Manual sync mode (fork)
+    //
+    // The default NOOP model holds the strap link open around the clock: a standing reconnect, a 30 s
+    // keep-alive, the standard 0x2A37 heart-rate notifications and a history offload every 15 min. Each
+    // of those wakes the phone, and together they are what makes NOOP show up in the phone's battery
+    // list. The strap does not need any of it to record: it banks everything to its own flash and only
+    // frees a record once NOOP has acked it (see the HISTORY_END contract in docs/PROTOCOL_TRANSPORT.md).
+    //
+    // Manual sync mode uses exactly that property. NOOP connects only when the user asks (Sync now,
+    // pull-to-sync, the "Sync Strap" shortcut, the Connect button, or a Live screen), drains the banked
+    // history through the unchanged offload path, and then disconnects. System-initiated reconnects
+    // (Bluetooth power-on, state restoration, the standing reconnect after a drop) are held off unless a
+    // user-started session is still running. No new strap command is sent: connect and disconnect only.
+
+    /// The user's preference, seeded from UserDefaults so a cold launch never auto-connects first.
+    private var manualSyncMode = PuffinExperiment.manualSyncEnabled
+    /// A user-started connect is in progress or the link is serving it. While true, a dropped link may
+    /// reconnect on its own so an interrupted drain can finish; cleared when NOOP lets go again.
+    private var manualSessionActive = false
+    /// Pending "let go of the strap" check, re-armed by every event that might end the need for a link.
+    private var manualReleaseWork: DispatchWorkItem?
+    /// Grace period before letting go. Long enough for the #364 auto-continue re-kick (one store read)
+    /// and for a trailing alarm/clock write to land; short enough that the link is not held for nothing.
+    static let manualSyncLingerSeconds: TimeInterval = 10
+
+    /// Pure: may a SYSTEM-initiated path (power-on, restoration, standing reconnect) connect the strap?
+    nonisolated static func manualSyncAllowsSystemConnect(manualSyncMode: Bool, sessionActive: Bool) -> Bool {
+        !manualSyncMode || sessionActive
+    }
+
+    /// Pure: is it safe to let go of the strap now? Never mid-offload, never while a Live screen or a
+    /// capture needs the stream, never before the handshake has run (it is what sets the strap clock and
+    /// consumes a parked sync request), and never while a requested sync has not started yet.
+    nonisolated static func manualSyncMayRelease(manualSyncMode: Bool, connected: Bool, handshakeDone: Bool,
+                                                 backfilling: Bool, liveScreenOpen: Bool,
+                                                 syncRequestPending: Bool, captureInFlight: Bool) -> Bool {
+        manualSyncMode && connected && handshakeDone && !backfilling && !liveScreenOpen
+            && !syncRequestPending && !captureInFlight
+    }
+
+    /// Driven from the app model. Turning it ON lets go of an idle link; turning it OFF restores the
+    /// always-connected default by reconnecting through the ordinary system path.
+    public func setManualSyncMode(_ on: Bool) {
+        guard on != manualSyncMode else { return }
+        manualSyncMode = on
+        log("Manual sync mode \(on ? "on: NOOP connects only when you sync" : "off: staying connected again")")
+        if on {
+            scheduleManualSyncRelease(reason: "manual sync mode turned on")
+        } else {
+            manualSessionActive = false
+            manualReleaseWork?.cancel()
+            manualReleaseWork = nil
+            if !state.connected { connectFromSystem() }
+        }
+    }
+
+    /// Gate for every system-initiated connect path. Logs once per reason, like `whoopConnectAllowed`.
+    private func manualSyncAllowsSystemConnect(_ reason: String) -> Bool {
+        if BLEManager.manualSyncAllowsSystemConnect(manualSyncMode: manualSyncMode,
+                                                     sessionActive: manualSessionActive) { return true }
+        log("Manual sync mode: not reconnecting on our own (\(reason)); tap Sync to pull the strap's history.")
+        return false
+    }
+
+    /// Start a user-requested connect-sync-disconnect pass.
+    private func beginManualSyncSession(reason: String) {
+        pendingManualSyncRequestedAt = Date()
+        log("Manual sync: connecting for one sync (\(reason)), then letting go of the strap.")
+        connect()   // marks the session active and clears intentionalDisconnect
+    }
+
+    /// Re-arm the "let go of the strap" check. Every condition is re-evaluated when it fires.
+    private func scheduleManualSyncRelease(reason: String) {
+        guard manualSyncMode else { return }
+        manualReleaseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.releaseLinkIfIdle(reason: reason) }
+        manualReleaseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + BLEManager.manualSyncLingerSeconds, execute: work)
+    }
+
+    private func releaseLinkIfIdle(reason: String) {
+        manualReleaseWork = nil
+        let pending = pendingManualSyncRequestedAt.map { Date().timeIntervalSince($0) < BLEManager.pendingManualSyncTTL } ?? false
+        guard BLEManager.manualSyncMayRelease(
+            manualSyncMode: manualSyncMode, connected: state.connected, handshakeDone: state.historyReady,
+            backfilling: backfilling, liveScreenOpen: screenWantsRealtime, syncRequestPending: pending,
+            captureInFlight: rawCaptureInFlight || ecgMayBeRunning) else { return }
+        log("Manual sync: done (\(reason)) — disconnecting until the next sync. The strap keeps recording.")
+        disconnect()
     }
 
     // MARK: Helpers
@@ -5161,6 +5280,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// told apart in a strap log.
     private func connectRestored(_ p: CBPeripheral, reason: String) {
         guard whoopConnectAllowed("restored/\(reason)") else { return }
+        guard manualSyncAllowsSystemConnect("restored/\(reason)") else { return }
         log("Connecting to restored peripheral (\(reason)) — peripheral state=\(peripheralStateName(p.state))")
         central.connect(p, options: nil)
         pendingConnectProbe?.cancel()
