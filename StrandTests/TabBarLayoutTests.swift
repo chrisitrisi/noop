@@ -35,6 +35,6 @@ final class TabBarLayoutTests: XCTestCase {
     }
 
     func testTagsMatchTheTabViewTags() {
-        XCTAssertEqual(TabBarItem.allCases.map(\.tag), [1, 2, 6, 5, 3])
+        XCTAssertEqual(TabBarItem.allCases.map(\.tag), [1, 2, 6, 5, 3, 7])
     }
 }
