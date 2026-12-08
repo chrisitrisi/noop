@@ -23,6 +23,10 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     /// root has wired it.
     var onCoachBriefTapped: (() -> Void)?
 
+    /// Fork extra: wired by the app root to tick every supplement for a day when the supplement reminder's
+    /// "Taken" button is pressed (the argument is the local day key the reminder was for). nil is a no-op.
+    var onSupplementsTaken: ((String) async -> Void)?
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
@@ -39,8 +43,27 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if response.notification.request.content.categoryIdentifier == CoachBriefScheduler.notificationCategoryId {
+        let request = response.notification.request
+        if request.content.categoryIdentifier == CoachBriefScheduler.notificationCategoryId {
             onCoachBriefTapped?()
+        }
+        // Fork extra: the supplement reminder's two buttons. "Taken" writes the ticks before the handler
+        // returns, so the system keeps the app alive for the write; "Later" schedules one more nudge.
+        if request.content.categoryIdentifier == SupplementReminder.categoryId,
+           let day = SupplementReminder.day(fromIdentifier: request.identifier) {
+            switch response.actionIdentifier {
+            case SupplementReminder.takeAllActionId:
+                let handler = onSupplementsTaken
+                Task { @MainActor in
+                    await handler?(day)
+                    completionHandler()
+                }
+                return
+            case SupplementReminder.snoozeActionId:
+                SupplementReminder.snooze(day: day, title: request.content.title, body: request.content.body)
+            default:
+                break
+            }
         }
         completionHandler()
     }
