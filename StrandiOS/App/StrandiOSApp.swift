@@ -86,6 +86,11 @@ struct StrandiOSApp: App {
         NotificationPresenter.shared.onCoachBriefTapped = { [weak router] in router?.openCoach() }
         let model = AppModel()
         _model = StateObject(wrappedValue: model)
+        // Fork extra: the supplement reminder's "Taken" button ticks the whole list from the notification.
+        NotificationPresenter.shared.onSupplementsTaken = { [weak repo = model.repo] day in
+            await repo?.takeAllSupplements(day: day)
+            await repo?.rescheduleSupplementReminder()
+        }
         CoachBriefScheduler.register(generateBrief: { [weak coach = model.coach] in
             await coach?.generateBrief()
         }, log: { [weak model] line in

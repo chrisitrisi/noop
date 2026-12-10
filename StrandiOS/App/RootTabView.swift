@@ -546,6 +546,8 @@ struct RootTabView: View {
                     }
                     MoreRow("Stress", "bolt.heart.fill", .stress)
                     MoreRow("Breathe", "wind", .breathe)
+                    // Fork extra: supplement list, daily ticks and the morning reminder.
+                    MoreRow("Supplements", "pills.fill", .supplements)
                     MoreRow("Intervals", "timer", .intervals)
                     // Experimental beat-to-beat regularity visualization — self-gates on its own consent.
                     MoreRow("Rhythm", "waveform.path", .rhythm)
@@ -669,6 +671,7 @@ private enum MoreDestination: Hashable {
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
+    case supplements
 
     @ViewBuilder var destination: some View {
         switch self {
@@ -705,6 +708,7 @@ private enum MoreDestination: Hashable {
         case .siriShortcuts:   SiriShortcutsSettingsView()
         case .powerSaving:     PowerSavingView()
         case .settings:        SettingsView()
+        case .supplements:     SupplementsView()
         }
     }
 }
