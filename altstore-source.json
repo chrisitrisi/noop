@@ -20,6 +20,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "12.6.0",
+          "buildVersion": "448",
+          "date": "2026-12-10",
+          "localizedDescription": "Tagebuch (mit Gefühls-Tags, Dankbarkeit und Abend-Erinnerung), Manueller Sync zum Akku-Sparen, Supplements mit Streak und Morgen-Erinnerung.",
+          "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.6.0/NOOP-ios-unsigned-v12.6.0.ipa",
+          "size": 22569455,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.5.0",
           "buildVersion": "447",
           "date": "2026-12-04",
@@ -1528,12 +1537,12 @@
           "NSMotionUsageDescription": "NOOP reads your iPhone's step count for a walking or running workout to show steps in the activity summary. It stays on your device. Nothing leaves it."
         }
       },
-      "version": "12.5.0",
-      "buildVersion": "447",
-      "versionDate": "2026-12-04",
-      "versionDescription": "• Analysis screen for user scripts, selectable as a tab (#3)",
-      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.5.0/NOOP-ios-unsigned-v12.5.0.ipa",
-      "size": 22355925,
+      "version": "12.6.0",
+      "buildVersion": "448",
+      "versionDate": "2026-12-10",
+      "versionDescription": "Tagebuch (mit Gefühls-Tags, Dankbarkeit und Abend-Erinnerung), Manueller Sync zum Akku-Sparen, Supplements mit Streak und Morgen-Erinnerung.",
+      "downloadURL": "https://github.com/chrisitrisi/noop/releases/download/v12.6.0/NOOP-ios-unsigned-v12.6.0.ipa",
+      "size": 22569455,
       "minOSVersion": "17.0"
     }
   ],
